@@ -213,7 +213,7 @@ class Stage:
         check(await self.drain() == [] and "cold contact" in (await self.state.get_outbox_item(first["id"]))["error"], "signed, but the country is on hold: not sent")
         self.settings(lambda s: s["countries"]["AE"].update(cold_contact="open")); await self.due(first)
         check(await self.drain() == [] and "founder has not approved" in (await self.state.get_outbox_item(first["id"]))["error"], "country open, offer not approved by the founder: not sent")
-        self.settings(lambda s: s["services"][self.service].update(founder_approved=True)); await self.due(first)
+        self.settings(lambda s: s["services"][self.service].update(founder_approved=s["services"][self.service]["consideration"])); await self.due(first)
         check([m[0] for m in await self.drain()] == [f"sam@{self.good}"], "every approval given: sent once, to the stand-in mailbox")
         lee = [i for i in await self.outbox("pending_review", self.good) if i["to_email"].startswith("lee")]
         if lee:

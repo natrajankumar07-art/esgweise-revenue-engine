@@ -328,6 +328,8 @@ def test_an_email_with_an_earlier_offer_is_never_sent(env, monkeypatch, how):
         go(book.load(state, [a]))
     else:
         change(home, lambda s: s["services"][CLIMATE].update(consideration="Something else."))
+        assert "founder has not approved" in gate(item).reason
+        change(home, lambda s: s["services"][CLIMATE].update(founder_approved="Something else."))
         assert "has changed" in gate(item).reason          # held until the Writer has the new wording
         go(Book(home).before_writing(state))
     assert "earlier offer" in gate(old).reason and gate(item) is None
@@ -406,3 +408,28 @@ def test_every_target_country_has_official_sources(three):
     for n, (book, _) in spaces.items():
         for c in book.settings["countries"]:
             assert any(d.endswith(ends[c]) for d in book.settings["primary_sources"]), (n, c)
+
+
+# ── attack on copies of the real databases, 23 December 2026 ──
+
+def test_a_company_that_opted_out_is_proposed_nowhere(three):
+    root, spaces = three
+    book, state = spaces["esgweise"]
+    cid = next(r["company_id"] for r in book.rank() if r["name"] == "Shared Example")
+    assert "Shared Example" in str(go(book.todo(state))) and "Shared Example" in str(go(book.summary(state))["asks"])
+    go(spaces["riskweise"][1].add_suppression("domain", "shared.example.com", "opted_out"))
+    assert "Shared Example" not in str(go(book.todo(state))) and "Shared Example" not in str(go(book.summary(state))["asks"])
+    assert book.rank()[-1]["name"] == "Shared Example" and book.rank()[-1]["closed"] == "riskweise"
+    with pytest.raises(Refused, match="asked riskweise not to write"):
+        go(book.decide_target(state, cid, "approved", "x", BY))
+    go(book.decide_target(state, cid, "rejected", "opted out", BY))
+
+
+def test_the_founder_approves_words_and_an_edit_cancels_it(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    assert book.cold_verdict(sam.company_id, sam.id) == ""
+    for bad in (dict(consideration="A bigger promise."), dict(founder_approved=True), dict(founder_approved="")):
+        clear(home); b = change(home, lambda s: s["services"][CLIMATE].update(bad)); go(b.before_writing(state))
+        assert "founder has not approved" in b.cold_verdict(sam.company_id, sam.id) and not build(b, state)[0]["campaign"]["founder_approved_offer"]
+        change(home, lambda s: s["services"][CLIMATE].update(consideration=book.settings["services"][CLIMATE]["consideration"]))

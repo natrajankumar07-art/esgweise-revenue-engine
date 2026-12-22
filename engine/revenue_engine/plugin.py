@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from revenue_engine import approval
-from revenue_engine.core import INTRO, Book, Refused, now
+from revenue_engine.core import INTRO, Book, Refused, now, founder_approved
 
 PAUSE = "New workspace: cold sending stays off until the launch blockers are cleared."
 
@@ -116,6 +116,8 @@ async def run(args) -> None:
             print(f"\n  {i}. {r['name']} ({r['country']}, {r['segment']})   Tier {r['tier']}   fit {r['total']}/100")
             for line in r["why"]:
                 print(f"       {line}")
+            if r["closed"]:
+                print(f"     DO NOT CONTACT: they asked {r['closed']} not to write")
             print(f"     Buying intent: {r['intent']}")
             print(f"     Buyers: {r['buyers']}")
             print(f"     Target: {r['target']}. Cold contact: {r['cold_contact']}." + (f" Check first: {'; '.join(r['unverified'])}" if r["unverified"] else ""))
@@ -218,7 +220,7 @@ async def run(args) -> None:
         if not d:
             raise Refused("no usable draft came back")
         book.write("INSERT INTO drafts (prospect_id, subject, body, at) VALUES (?,?,?,?)", (p.id, d["subject"], d["body"], now()))
-        if not book.offer(p.company_id).get("founder_approved"):
+        if not founder_approved(book.offer(p.company_id)):
             print("\n  The offer in this draft is a PROPOSAL. The founder has not approved it, so it can't be sent.")
         print(f"\n  DRAFT ONLY, not in the Outbox. To: {p.full_name()}, {p.title}, {p.company}\n  Subject: {d['subject']}\n\n{d['body']}\n")
     elif args.do == "qualify":

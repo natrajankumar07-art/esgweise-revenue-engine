@@ -116,6 +116,13 @@ def _age(day: str) -> int:
 INTENT_DAYS = 90
 
 
+def founder_approved(offer: dict) -> bool:
+    """The founder approves words, not a name: founder_approved holds the exact
+    wording they agreed to, so an offer edited later is not approved."""
+    said = offer.get("founder_approved")
+    return isinstance(said, str) and bool(said.strip()) and said.split() == str(offer.get("consideration") or "").split()
+
+
 def passed(e: dict) -> bool:
     """Too late to act on. A plan the company set itself needs time to be sold
     into, so it counts as over LEAD_DAYS before it ends."""
@@ -493,12 +500,12 @@ class Book:
             buyers, ev = self.rows("SELECT * FROM buyers WHERE company_id=?", (cid,)), self.evidence(cid)
             have, now_ = {b["role"] for b in buyers} & set(want), {b["role"] for b in buyers if self.current(b)} & set(want)
             signals = [e["claim"] for e in ev if e["kind"] == "intent"]
-            out.append({**a, **self.score(cid), "cold_contact": self.settings["countries"][a["country"]]["cold_contact"],
+            out.append({**a, **self.score(cid), "closed": self.opted_out(self.domain(a)), "cold_contact": self.settings["countries"][a["country"]]["cold_contact"],
                         "intent": "; ".join(signals) or "none seen",
                         "buyers": f"{len(have)} of {len(want)} key roles found, {len(now_)} confirmed as current"
                                   + (f"; missing {', '.join(r.replace('_', ' ') for r in want if r not in have)}" if len(have) < len(want) else ""),
                         "unverified": [e["claim"] for e in ev if e["kind"] == "unverified"]})
-        return sorted(out, key=lambda r: (r["tier"] == "?", -r["total"], r["name"]))
+        return sorted(out, key=lambda r: (bool(r["closed"]), r["tier"] == "?", -r["total"], r["name"]))
 
     # ── gates ──
 
@@ -507,6 +514,8 @@ class Book:
             raise Refused("a target is approved or rejected")
         if not reason.strip():
             raise Refused("give the reason: it feeds the next batch")
+        if decision == "approved" and (told := self.opted_out(self.domain(self.account(company_id)))):
+            raise Refused(f"this company asked {told} not to write, so it can't be a target")
         self.write("UPDATE accounts SET target=?, target_reason=?, target_by=?, target_at=? WHERE company_id=?",
                    (decision, reason.strip(), by, now(), company_id))
         self.log(company_id, "target", decision, {"reason": reason.strip()}, by)
@@ -530,7 +539,7 @@ class Book:
         offer = self.offer(company_id)
         if not offer:
             return "no verified need, so there is no offer to make"
-        if not offer.get("founder_approved"):
+        if not founder_approved(offer):
             return f"the founder has not approved the offer for {offer['service']}"
         met, lead = self.decision(prospect_id, "intro"), self.decision(prospect_id, "lead")
         if lead:
@@ -794,7 +803,7 @@ class Book:
         """Everything waiting for a decision, each with the command to make it."""
         L, me = [], f"./rev {self.home.name}"
         for r in self.rank():
-            if r["target"] == "proposed":
+            if r["target"] == "proposed" and not r["closed"]:
                 L.append(f"Approve or reject the account {r['name']} (tier {r['tier']}):  {me} target \"{r['name']}\" approved --reason \"...\"")
         from revenue_engine import approval
         from sellbird.config import load_config
@@ -833,17 +842,17 @@ class Book:
         stop = [f"{c['name']} is {c['cold_contact']}" for c in self.settings["countries"].values() if c["cold_contact"] != "open"]
         if stop:
             L.append("Cold email is off: " + ", ".join(stop) + ".")
-        off = [n for n, s in self.settings["services"].items() if not s.get("founder_approved")]
+        off = [n for n, s in self.settings["services"].items() if not founder_approved(s)]
         if off:
             L.append(f"The founder has not approved these offers: {', '.join(off)}.")
         return L
 
     async def _waiting_for(self, state, r: dict) -> str:
         """The first thing this account still needs, in the order it's needed."""
+        if r["closed"]:
+            return "nothing: they asked us not to write"
         if r["target"] != "approved":
             return "your yes or no as a target" if r["target"] == "proposed" else "nothing: you rejected it"
-        if self.opted_out(self.domain(r)):
-            return "nothing: they asked us not to write"
         people = [p for p in await state.get_contacts_for_company(r["company_id"])
                   if p.status != "opted_out" and not self.opted_out(self.domain(r), p.email, p.first_name, p.last_name)]
         for p in people:
@@ -858,7 +867,7 @@ class Book:
         if not any(self.current(b) for b in self.rows("SELECT * FROM buyers WHERE company_id=?", (r["company_id"],))):
             return "a confirmed contact"
         offer = self.offer(r["company_id"])
-        if not offer.get("founder_approved"):
+        if not founder_approved(offer):
             return f"the founder's yes to the {offer['service']} offer" if offer else "a verified need"
         steps = [i["decision"] for p in people if (i := self.decision(p.id, "intro"))]
         if live := [x for x in steps if x not in ("declined", "no_answer")]:
@@ -873,12 +882,12 @@ class Book:
             buyers = self.rows("SELECT * FROM buyers WHERE company_id=?", (r["company_id"],))
             accounts.append({"name": r["name"], "domain": self.domain(r), "tier": r["tier"], "fit": r["total"], "target": r["target"],
                              "contacts": len(buyers), "confirmed": sum(self.current(b) for b in buyers), "waiting": await self._waiting_for(state, r)})
-        new = [r["name"] for r in ranked if r["target"] == "proposed"]
+        new = [r["name"] for r in ranked if r["target"] == "proposed" and not r["closed"]]
         if new:
             asks["you"].append(f"Say yes or no to {len(new)} account(s): {', '.join(new)}. Commands: ./rev {self.home.name} todo")
         asks["you"] += [x for x in await self.todo(state) if "./rev " in x and not x.startswith("Approve or reject the account")]
-        live = [r for r in ranked if r["target"] != "rejected"]
-        for name in dict.fromkeys(o["service"] for r in live if (o := self.offer(r["company_id"])) and not o.get("founder_approved")):
+        live = [r for r in ranked if r["target"] != "rejected" and not r["closed"]]
+        for name in dict.fromkeys(o["service"] for r in live if (o := self.offer(r["company_id"])) and not founder_approved(o)):
             using = [r["name"] for r in live if self.offer(r["company_id"]).get("service") == name]
             asks["founder"].append(f"Yes or no to this offer, for {', '.join(using)}: {self.settings['services'][name]['consideration']}")
         for q in self.settings.get("open_questions", []):
@@ -932,7 +941,7 @@ class Book:
         said = [m["content"] for c in rec["conversations"] for m in c["thread"] if m.get("sender") == "prospect"]
         sent = [e for e in rec["emails"] if e["status"] == "sent"]
         ev = sorted((e for e in self.evidence(p["company_id"]) if e["kind"] != "context"), key=lambda e: e["kind"])
-        check = [e for e in ev if e["kind"] == "unverified"]
+        check = [e for e in ev if e["kind"] in ("unverified", "observed_gap")]
         others = [c for c in await state.get_contacts_for_company(p["company_id"]) if c.id != prospect_id]
         L = [f"# Founder brief: {acc['name']}", "",
              f"Decision needed: accept, decline, or ask for more. No time has been promised.", "",
