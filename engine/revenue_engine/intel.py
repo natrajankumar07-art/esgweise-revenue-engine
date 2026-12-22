@@ -78,7 +78,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
                  {"status": "met" if route[0] == "introduced" else "partly", "note": f"{route[2]} via {route[1]}: {route[0].replace('_', ' ')}"},
     }
     call = ("do not contact" if closed else "rejected" if r["target"] == "rejected" else "no evidenced need" if top is None else "weak fit" if r["tier"] == "C"
-            else "qualified" if checks["need"]["status"] == "met" and sure and not any(e["kind"] == "incumbent" for e in ev) else "research first")
+            else "qualified" if checks["need"]["status"] == "met" and sure and not any(e["kind"] == "incumbent" and e["proof"] != "out of date" for e in ev) else "research first")
     rec = {
         "workspace": s["slug"], "made_on": date.today().isoformat(),
         "account": {"name": r["name"], "domain": domain, "country": s["countries"][r["country"]]["name"], "segment": r["segment"]},
@@ -88,7 +88,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
         "buyers": buyers or NONE, "roles_not_found": gone,
         # Questions that stop every account in this workspace, whatever its call.
         "answer_first": [f"{q['who']}: {q['ask']}" for q in s.get("open_questions") or [] if q.get("first")],
-        "already_there": [e["claim"] for e in ev if e["kind"] in ("incumbent", "assurer")],
+        "already_there": [e["claim"] for e in ev if e["kind"] in ("incumbent", "assurer") and e["proof"] != "out of date"],
         "evidence": ev,
         "not_known": ([f"do not contact: {closed} was told not to write to this company"] if closed else [])
                      + (["when the plan ends"] if undated else [])

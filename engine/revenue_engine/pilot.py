@@ -201,6 +201,7 @@ class Stage:
         check([(await self.state.get_social_post(x["id"]))["status"] for x in (a, b)] == ["approved", "skipped"], "one approved, one rejected; both answers saved, nothing published")
 
     async def approve(self):
+        from revenue_engine.core import offer_text
         first = next(i for i in await self.outbox("pending_review", self.good) if i["step"] == 1 and i["to_email"].startswith("sam"))
         await self.due(first)
         async with self.state._connect() as db:
@@ -213,7 +214,7 @@ class Stage:
         check(await self.drain() == [] and "cold contact" in (await self.state.get_outbox_item(first["id"]))["error"], "signed, but the country is on hold: not sent")
         self.settings(lambda s: s["countries"]["AE"].update(cold_contact="open")); await self.due(first)
         check(await self.drain() == [] and "founder has not approved" in (await self.state.get_outbox_item(first["id"]))["error"], "country open, offer not approved by the founder: not sent")
-        self.settings(lambda s: s["services"][self.service].update(founder_approved=s["services"][self.service]["consideration"])); await self.due(first)
+        self.settings(lambda s: s["services"][self.service].update(founder_approved=offer_text(s["services"][self.service]))); await self.due(first)
         check([m[0] for m in await self.drain()] == [f"sam@{self.good}"], "every approval given: sent once, to the stand-in mailbox")
         lee = [i for i in await self.outbox("pending_review", self.good) if i["to_email"].startswith("lee")]
         if lee:

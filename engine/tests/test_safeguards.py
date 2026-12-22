@@ -11,7 +11,7 @@ from test_intel import SOON, PAST, build, firm, three  # noqa: F401  (three is a
 from test_workflow import BY, CLIMATE, GHG, ROOT, TODAY, Brain, account, clear, copy_of, env, ev, rev, verify, write_campaign  # noqa: F401
 
 from revenue_engine import plugin
-from revenue_engine.core import Book, Refused
+from revenue_engine.core import Book, Refused, load_settings, offer_text
 
 D = "northwind.example.com"
 go = asyncio.run
@@ -124,7 +124,7 @@ def test_follow_ups_never_mix_two_companies_and_use_todays_facts(env):
 
 def test_one_website_is_one_company(env):
     _, book, state = env
-    go(book.load(state, [account()])); go(book.load(state, [account(domain=f"https://www.{D}/")]))
+    go(book.load(state, [account()])); go(book.load(state, [{**account(), "domain": f"https://www.{D}/"}]))
     assert len(book.rank()) == 1
     for bad in ([account("Another Firm", D)], [account("Bank Example", "b.example.com"), account("Finance Example", "www.b.example.com")]):
         with pytest.raises(Refused, match="not both|twice"):
@@ -329,7 +329,7 @@ def test_an_email_with_an_earlier_offer_is_never_sent(env, monkeypatch, how):
     else:
         change(home, lambda s: s["services"][CLIMATE].update(consideration="Something else."))
         assert "founder has not approved" in gate(item).reason
-        change(home, lambda s: s["services"][CLIMATE].update(founder_approved="Something else."))
+        change(home, lambda s: s["services"][CLIMATE].update(founder_approved=offer_text(s["services"][CLIMATE])))
         assert "has changed" in gate(item).reason          # held until the Writer has the new wording
         go(Book(home).before_writing(state))
     assert "earlier offer" in gate(old).reason and gate(item) is None
@@ -399,7 +399,10 @@ def test_setting_up_takes_only_files_sellbird_ships(tmp_path):
     for f in ("shipped.md", "competitive_intel.md"):
         (src / "skills" / f).write_text(f)
     subprocess.run(["git", "init", "-q", str(src)], check=True); subprocess.run(["git", "-C", str(src), "add", "skills/shipped.md"], check=True)
-    assert plugin.unshipped(src, ["skills/shipped.md", "skills/competitive_intel.md"]) == ["skills/competitive_intel.md"]
+    assert plugin.shipped_files(src) == ["skills/shipped.md"] and plugin.shipped_files(tmp_path) is None
+    (src / ".git" / "HEAD").unlink()
+    with pytest.raises(Refused, match="nothing was copied"):
+        plugin.shipped_files(src)
 
 
 def test_every_target_country_has_official_sources(three):
@@ -429,10 +432,10 @@ def test_the_founder_approves_words_and_an_edit_cancels_it(env):
     home, book, state = env
     go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
     assert book.cold_verdict(sam.company_id, sam.id) == ""
-    for bad in (dict(consideration="A bigger promise."), dict(founder_approved=True), dict(founder_approved="")):
+    for bad in (dict(consideration="A bigger promise."), dict(outcome="A full inventory."), dict(founder_approved=True), dict(founder_approved="")):
         clear(home); b = change(home, lambda s: s["services"][CLIMATE].update(bad)); go(b.before_writing(state))
         assert "founder has not approved" in b.cold_verdict(sam.company_id, sam.id) and not build(b, state)[0]["campaign"]["founder_approved_offer"]
-        change(home, lambda s: s["services"][CLIMATE].update(consideration=book.settings["services"][CLIMATE]["consideration"]))
+        change(home, lambda s: s["services"][CLIMATE].update(consideration=book.settings["services"][CLIMATE]["consideration"], outcome=book.settings["services"][CLIMATE]["outcome"]))
 
 
 # ── third review, 23 December 2026 ──
@@ -535,3 +538,101 @@ def test_a_win_never_erases_its_value(env, value):
         go(book.deal(state, sam.id, "won", value, "", BY, "signed"))
     go(book.deal(state, sam.id, "won", None, "", BY, "signed"))
     assert go(state.person_record(sam.id))["person"]["deal_value"] == 1000
+
+
+# ── fourth review, 23 December 2026 ──
+
+def test_not_now_holds_mail_written_afterwards(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.later(state, sam.id, SOON, "budget", BY)); go(book.before_writing(state))
+    assert "come back on" in book.cold_verdict(sam.company_id, sam.id) and people(book, state)["Sam"].score == 0 and people(book, state)["Lee"].score > 0
+    go(book.later(state, sam.id, TODAY, "budget", BY)); assert book.cold_verdict(sam.company_id, sam.id) == ""
+
+
+def test_a_bounce_elsewhere_is_not_an_opt_out_at_the_gate(three):
+    _, spaces = three
+    go(spaces["riskweise"][1].add_suppression("address", "e@shared.example.com", "bounced"))
+    assert spaces["esgweise"][0].elsewhere("e@shared.example.com") == ("", "")
+    go(spaces["training"][1].add_suppression("address", "e@shared.example.com", "complaint"))
+    assert spaces["esgweise"][0].elsewhere("e@shared.example.com")[0] == "stop"
+
+
+@pytest.mark.parametrize("to", ["cro@mail.shared.example.com", "cro@othermail.example.org"])
+def test_the_ninety_day_gap_is_per_company_not_per_address(three, to):
+    _, spaces = three
+    book, state = spaces["riskweise"]; p = people(book, state, "Shared Example")["Riskweise"]
+    item, = queue(state, p.id, status="sent")
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE outbox SET to_email = ?, sent_at = datetime('now', '-1 day') WHERE id = ?", (to, item))
+    mine = spaces["esgweise"][0]
+    assert mine.elsewhere("cfo@shared.example.com", "shared.example.com")[0] == "wait" and mine.elsewhere("x@else.example.com", "else.example.com") == ("", "")
+
+
+def test_a_new_name_on_a_saved_address_is_refused(env):
+    _, book, state = env
+    go(book.load(state, [account()])); a = account(); sam = people(book, state)["Sam"]
+    a["buyers"][0].update(first_name="Dana", last_name="Cole", email=sam.email)
+    with pytest.raises(Refused, match="already saved for Sam Rivers"):
+        go(book.load(state, [a]))
+    assert people(book, state)["Sam"].title == sam.title
+
+
+def test_no_meeting_with_someone_who_opted_out_elsewhere(three):
+    _, spaces = three
+    book, state = spaces["esgweise"]; p = people(book, state, "Shared Example")["Esgweise"]; reply(state, p.id)
+    go(book.qualify(state, p.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY))
+    book.founder(p.id, "accepted", "Tuesday", BY)
+    go(spaces["riskweise"][1].add_suppression("domain", "shared.example.com", "opted_out"))
+    for step in (lambda: go(book.brief(state, p.id)), lambda: book.founder(p.id, "accepted", "Tuesday", BY), lambda: go(book.meeting(state, p.id, f"{SOON}T10:00+04:00", BY))):
+        with pytest.raises(Refused, match="opted out"):
+            step()
+
+
+@pytest.mark.parametrize("how", ["introduced", "qualified"])
+def test_no_cold_email_to_a_colleague_of_a_warm_contact(env, how):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state)
+    assert book.cold_verdict(who["Lee"].company_id, who["Lee"].id) == ""
+    go(book.intro(state, who["Sam"].id, "introduced", "Dana", "met", "", BY))
+    if how == "qualified":
+        go(book.qualify(state, who["Sam"].id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY))
+    assert "a colleague" in book.cold_verdict(who["Lee"].company_id, who["Lee"].id)
+    go(book.qualify(state, who["Sam"].id, {"reason": "no budget"}, "rejected", BY))
+    assert book.cold_verdict(who["Lee"].company_id, who["Lee"].id) == ""
+
+
+def test_an_old_adviser_no_longer_counts(env):
+    _, book, state = env
+    old = ev("incumbent", "OLD-ADVISER", D) | {"as_of": str(date.today() - timedelta(days=700))}
+    a = account(); a["evidence"].append(old); go(book.load(state, [a])); r = build(book, state)[0]
+    assert r["call"] == "qualified" and r["already_there"] == []
+    a["evidence"][-1] = ev("incumbent", "NEW-ADVISER", D); go(book.load(state, [a])); r = build(book, state)[0]
+    assert r["call"] != "qualified" and r["already_there"] == ["NEW-ADVISER"]
+
+
+def test_ordinary_names_and_links_are_not_secrets(env):
+    home, _, _ = env
+    s = change(home, lambda s: s["services"].update({"Company secretary training": {**s["services"][CLIMATE], "url": "https://www.x.example/risk-management-framework-guide"}})).settings
+    assert "Company secretary training" in s["services"]
+    for bad in (lambda s: s["services"].update(smtp_password="x"), lambda s: s["services"][CLIMATE].update(api_token="x"), lambda s: s.update(note="sk-" + "a1b2" * 6)):
+        before = (home / "revenue.yaml").read_text()
+        with pytest.raises(Refused, match="hold secrets|hold a key"):
+            change(home, bad)
+        (home / "revenue.yaml").write_text(before)
+
+
+@pytest.mark.parametrize("url", ["https://[x.example/a", "https://", "https://nodots/a"])
+def test_a_broken_link_is_refused_before_anything_is_saved(env, url):
+    _, book, state = env
+    a = account(); a["evidence"][1]["url"] = url
+    with pytest.raises(Refused, match="not a working web address"):
+        go(book.load(state, [a]))
+    assert book.rank() == []
+
+
+def test_only_deals_that_passed_the_gates_are_revenue(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(state.set_deal(sam.id, value=50000)); go(state.set_stage(sam.id, "won", by="agent", reason="x", manual=True))
+    assert go(book.summary(state))["results"]["won_value"] == 0 and all(not r["won"] for r in go(book.report(state)).values())

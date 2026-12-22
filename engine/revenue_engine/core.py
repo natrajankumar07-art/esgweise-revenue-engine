@@ -56,18 +56,21 @@ def now() -> str:
     return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()
 
 
-def _keys(x):
+def _keys(x, named=False):
+    """Every setting name. What Kumar named themselves, such as a service
+    'Company secretary training', is a name and not a setting."""
     if isinstance(x, dict):
         for k, v in x.items():
-            yield str(k).lower()
-            yield from _keys(v)
+            if not (named and isinstance(v, dict)):
+                yield str(k).lower()
+            yield from _keys(v, k in ("services", "segments"))
     elif isinstance(x, list):
         for v in x:
             yield from _keys(v)
 
 
 # Well-known key formats, wherever they are written. The value is never printed.
-SECRET_SHAPES = re.compile(r"gh[opsu]_[A-Za-z0-9]{20}|github_pat_|sk-[A-Za-z0-9_-]{20}|AKIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[abpr]-|-----BEGIN [A-Z ]*PRIVATE KEY")
+SECRET_SHAPES = re.compile(r"gh[opsu]_[A-Za-z0-9]{20}|github_pat_|(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20}|AKIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[abpr]-|-----BEGIN [A-Z ]*PRIVATE KEY")
 SECRET_WORDS = ("password", "passphrase", "secret", "credential", "token", "api_key", "apikey", "cookie")
 
 
@@ -120,7 +123,12 @@ def founder_approved(offer: dict) -> bool:
     """The founder approves words, not a name: founder_approved holds the exact
     wording they agreed to, so an offer edited later is not approved."""
     said = offer.get("founder_approved")
-    return isinstance(said, str) and bool(said.strip()) and said.split() == str(offer.get("consideration") or "").split()
+    return isinstance(said, str) and bool(said.strip()) and said.split() == offer_text(offer).split()
+
+
+def offer_text(offer: dict) -> str:
+    """All an email promises: what we offer and what it gives them."""
+    return f"{offer.get('consideration') or ''} What it gives them: {offer.get('outcome') or ''}"
 
 
 def passed(e: dict) -> bool:
@@ -136,6 +144,13 @@ def _source(url: str, seen_on, what: str) -> tuple[str, str]:
     url, seen = str(url or "").strip(), str(seen_on or "")
     if not url.startswith(("https://", "http://")):
         raise Refused(f"{what}: needs the web address it was read at")
+    try:
+        from urllib.parse import urlsplit
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        host = ""
+    if "." not in host.strip("."):
+        raise Refused(f"{what}: '{url[:60]}' is not a working web address")
     try:
         if date.fromisoformat(seen) > date.today():
             raise Refused(f"{what}: seen_on is in the future")
@@ -302,9 +317,9 @@ class Book:
                     if taken.setdefault(value, (me, a["domain"])) != (me, a["domain"]):
                         raise Refused(f"{who}: {value} is listed for two people")
                     for p in saved:
-                        if p[i] == value and p[0] not in known and (known or p[5] != a["domain"]):
+                        if p[i] == value and p[0] not in known:
                             raise Refused(f"{who}: {value} is already saved for {p[1].title()} {p[2].title()} at {p[6] or 'no company'}. "
-                                          "Correct one of them first; nothing was loaded")
+                                          "Use that name if it's the same person, or leave the address out; nothing was loaded")
 
     async def load(self, state, accounts: list[dict]) -> dict:
         from sellbird.models.company import Company
@@ -377,12 +392,12 @@ class Book:
         if offer and self._matched(company_id)[:2] != self._offer_words(offer):
             self.write("INSERT OR REPLACE INTO offers (company_id, service, offer, at) VALUES (?,?,?,?)", (company_id, *self._offer_words(offer), now()))
         if offer.get("consideration"):
-            facts.append(f"Offer to make in this email: {offer['consideration']} What it gives them: {offer['outcome']}")
+            facts.append(f"Offer to make in this email: {offer_text(offer)}")
         value = max(1, score["total"]) if acc["target"] == "approved" else 0
         listed = {b["prospect_id"] for b in self.rows("SELECT prospect_id FROM buyers WHERE company_id=?", (company_id,))}
         async with state._connect() as db:
             for p in await state.get_contacts_for_company(company_id):
-                write = p.id in listed and not self.opted_out(self.domain(acc), p.email, p.first_name, p.last_name)
+                write = p.id in listed and not self.waiting_until(p.id) and not self.opted_out(self.domain(acc), p.email, p.first_name, p.last_name)
                 await db.execute("UPDATE prospects SET personalization_notes = ?, score = ? WHERE id = ?",
                                  (" | ".join(facts), value if write else 0, p.id))
                 if facts and p.id in listed:       # Sellbird parked them when there was nothing to say
@@ -397,7 +412,7 @@ class Book:
 
     @staticmethod
     def _offer_words(offer: dict) -> tuple:
-        return offer["service"], offer.get("consideration") or ""
+        return offer["service"], offer_text(offer)
 
     def _matched(self, company_id: str) -> tuple:
         """The offer last given to the Writer, and since when."""
@@ -551,6 +566,8 @@ class Book:
         if not founder_approved(offer):
             return f"the founder has not approved the offer for {offer['service']}"
         lead, via = self.decision(prospect_id, "lead"), {}
+        if day := self.waiting_until(prospect_id):
+            return f"this person asked us to come back on {day}"
         for r in self.rows("SELECT decision, detail FROM decisions WHERE prospect_id = ? AND gate = 'intro' ORDER BY id", (prospect_id,)):
             via[json.loads(r["detail"])["via"]] = r["decision"]          # where each introducer stands
         met = next(((who, step) for who, step in via.items() if step in ("asked", "agreed", "introduced")), None)
@@ -558,6 +575,10 @@ class Book:
             return f"this person is already a lead you {lead['decision']}, so no cold email"
         if met:
             return f"an introduction via {met[0]} is at '{met[1]}', so no cold email"
+        for b in self.rows("SELECT prospect_id FROM buyers WHERE company_id = ? AND prospect_id != ?", (company_id, prospect_id)):
+            i, l = self.decision(b["prospect_id"], "intro"), self.decision(b["prospect_id"], "lead")
+            if (l and l["decision"] == "qualified") or (not l and i and i["decision"] in ("asked", "agreed", "introduced")):
+                return "a colleague is already a lead or being introduced, so no cold email to this company"
         got = self.rows("SELECT * FROM buyers WHERE prospect_id=?", (prospect_id,))
         if not got or not self.current(got[0]):
             return "this person's job is not confirmed as current; check it and load the account again"
@@ -594,7 +615,12 @@ class Book:
         return person["status"] == "opted_out" or bool(self.opted_out(
             self.domain(person), person["email"], person["first_name"], person["last_name"]))
 
-    def elsewhere(self, email: str) -> tuple[str, str]:
+    def waiting_until(self, prospect_id: str) -> str:
+        """The day they asked us to come back, while it is still ahead ('' = none)."""
+        d = self.decision(prospect_id, "later")
+        return d["detail"]["on"] if d and d["detail"]["on"] > date.today().isoformat() else ""
+
+    def elsewhere(self, email: str, site: str = "") -> tuple[str, str]:
         """What the sister workspaces say about this address. The same person
         writes for all of them, so one opt-out counts everywhere, and one
         company isn't approached by two of them at once. Nothing else is read."""
@@ -606,11 +632,15 @@ class Book:
             if other.resolve() == self.home.resolve() or not (other / "revenue.yaml").is_file():
                 continue
             with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=20)) as db:
-                if db.execute("SELECT 1 FROM suppressions WHERE lower(value) IN (?, ?) UNION "
+                if db.execute("SELECT 1 FROM suppressions WHERE reason != 'bounced' AND lower(value) IN (?, ?) UNION "
                               "SELECT 1 FROM prospects WHERE lower(email) = ? AND status = 'opted_out'", (email, domain, email)).fetchone():
                     return "stop", f"they asked {other.name} not to write again"
-                if db.execute("SELECT 1 FROM outbox WHERE status = 'sent' AND lower(to_email) LIKE ? AND sent_at > datetime('now', ?)",
-                              (f"%@{domain}", f"-{days} days")).fetchone():
+                ours = {d for d in (domain, _site(site)) if d}
+                wrote = {d for to, c in db.execute(
+                    "SELECT lower(o.to_email), lower(COALESCE(c.domain, '')) FROM outbox o LEFT JOIN prospects p ON p.id = o.prospect_id "
+                    "LEFT JOIN companies c ON c.id = p.company_id WHERE o.status = 'sent' AND o.sent_at > datetime('now', ?)",
+                    (f"-{days} days",)) for d in (to.rpartition("@")[2], _site(c)) if d}
+                if any(a == b or a.endswith("." + b) or b.endswith("." + a) for a in ours for b in wrote):
                     return "wait", f"{other.name} wrote to this company in the last {days} days"
         return "", ""
 
@@ -760,9 +790,18 @@ class Book:
         lead = self.decision(prospect_id, "lead")
         if not lead or lead["decision"] != "qualified":
             raise Refused("qualify the lead first")
+        if decision == "accepted":
+            self._not_if_stopped(prospect_id)
         if not detail.strip():
             raise Refused("write what the founder said (times offered, or the reason)")
         self.log(prospect_id, "founder", decision, {"said": detail.strip()}, by)
+
+    def _not_if_stopped(self, prospect_id: str) -> None:
+        with closing(sqlite3.connect(self.home / "data" / "sellbird.db", timeout=20)) as db:
+            db.row_factory = sqlite3.Row
+            p = db.execute("SELECT company_id, status, email, first_name, last_name FROM prospects WHERE id = ?", (prospect_id,)).fetchone()
+        if p and self.asked_to_stop({k: p[k] or "" for k in p.keys()}):
+            raise Refused("this person opted out, so no meeting is arranged with them")
 
     def accepted(self, prospect_id: str) -> dict | None:
         """The founder's yes, if it came after Kumar's latest 'qualified'."""
@@ -775,6 +814,7 @@ class Book:
             raise Refused("qualify the lead first")
         if not f:
             raise Refused("the founder has not accepted this lead, so no time can be confirmed")
+        self._not_if_stopped(prospect_id)
         try:
             when = datetime.fromisoformat(starts_at)
         except ValueError:
@@ -905,7 +945,7 @@ class Book:
         live = [r for r in ranked if r["target"] != "rejected" and not r["closed"]]
         for name in dict.fromkeys(o["service"] for r in live if (o := self.offer(r["company_id"])) and not founder_approved(o)):
             using = [r["name"] for r in live if self.offer(r["company_id"]).get("service") == name]
-            asks["founder"].append(f"Yes or no to this offer, for {', '.join(using)}: {self.settings['services'][name]['consideration']}")
+            asks["founder"].append(f"Yes or no to this offer, for {', '.join(using)}: {offer_text(self.settings['services'][name])}")
         for q in self.settings.get("open_questions", []):
             asks[q["who"]].append(q["ask"])
         for code in sorted({r["country"] for r in live}):
@@ -920,7 +960,7 @@ class Book:
         for pid, p in (await self._people(state)).items():
             d = self.decision(pid, "commercial")
             if d and d["decision"] == "proposal":
-                value = (await state.person_record(pid))["person"]["deal_value"] or 0
+                value = self.agreed_value(pid)
                 proposals.append(f"{p.company}, {p.full_name()}: {value:,} {self.settings['currency']}, since {d['at'][:10]}. Next: {d['detail']['next'] or 'not recorded'}")
         met = await self.intros(state)
         async with state._connect() as db, db.execute("SELECT count(*) FROM outbox WHERE status='sent'") as cur:
@@ -947,6 +987,7 @@ class Book:
         lead = self.decision(prospect_id, "lead")
         if not lead or lead["decision"] != "qualified":
             raise Refused("qualify the lead first")
+        self._not_if_stopped(prospect_id)
         rec = await state.person_record(prospect_id)
         p = rec["person"]
         acc = self.account(p["company_id"])
@@ -971,6 +1012,11 @@ class Book:
              "", "## What we sent", *([f"- {e['sent_at'][:10]}: {e['subject']}" for e in sent] or ["- Nothing by email"]),
              "", "## Others at the company", *([f"- {c.first_name} {c.last_name}, {c.title} ({roles.get(c.id, 'role unknown').replace('_', ' ')})" for c in others] or ["- None identified"])]
         return "\n".join(L) + "\n"
+
+    def agreed_value(self, prospect_id: str) -> int:
+        """The last value recorded through `deal`, with the founder's words."""
+        got = self.rows("SELECT detail FROM decisions WHERE prospect_id = ? AND gate = 'commercial' ORDER BY id DESC", (prospect_id,))
+        return next((v for r in got if (v := json.loads(r["detail"]).get("value")) is not None), 0)
 
     async def report(self, state) -> dict:
         """Pipeline and revenue by campaign. A person is credited once, to the
@@ -1005,9 +1051,13 @@ class Book:
             lead = self.decision(p["id"], "lead")
             row["qualified"] += bool(lead and lead["decision"] == "qualified")
             row["founder_accepted"] += bool(self.accepted(p["id"]))
-            row["meetings"] += p["id"] in met
-            value = p["deal_value"] or 0
-            if p["stage"] == "won":
+            # Sellbird's own buttons and agents can set a stage, a value or a
+            # booking. Only what passed the gates here is counted.
+            row["meetings"] += p["id"] in met and bool(self.rows("SELECT 1 FROM decisions WHERE prospect_id=? AND gate='founder' AND decision='accepted'", (p["id"],)))
+            deal, value = self.decision(p["id"], "commercial"), self.agreed_value(p["id"])
+            if not deal or deal["decision"] != p["stage"]:
+                pass
+            elif p["stage"] == "won":
                 row["won"] += 1
                 row["won_value"] += value
             elif p["stage"] == "proposal":

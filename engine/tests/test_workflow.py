@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from revenue_engine import approval, plugin
-from revenue_engine.core import Book, Refused
+from revenue_engine.core import Book, Refused, offer_text
 from sellbird import extensions
 from sellbird.config import EnvConfig, load_config
 from sellbird.integrations.mail_provider import InboundMessage, MailProvider, SendResult
@@ -126,7 +126,7 @@ def clear(home, country=True, offer=True, code="AE"):
         s["countries"][code]["cold_contact"] = "open"
     s["open_questions"] = []
     for svc in s["services"].values():
-        svc["founder_approved"] = svc["consideration"] if offer else False
+        svc["founder_approved"] = offer_text(svc) if offer else False
     (home / "revenue.yaml").write_text(yaml.safe_dump(s))
     return Book(home)
 

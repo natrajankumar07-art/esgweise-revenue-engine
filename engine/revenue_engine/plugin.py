@@ -42,7 +42,7 @@ async def target_gate(check):
         why = book.offer_changed(check.prospect.company_id, item)
         if why:
             return (Cancel if why.startswith("REJECTED") else Hold)(why)
-        state, why = book.elsewhere(item.get("to_email") or "")
+        state, why = book.elsewhere(item.get("to_email") or "", book.domain({"company_id": to.company_id}))
         if state:
             return (Cancel if state == "stop" else Hold)(why)
     # Sellbird asks twice; 'sending' is the last time, right before it leaves.
@@ -100,8 +100,9 @@ async def run(args) -> None:
     s, owner = book.settings, book.settings["owner"]
     if args.do == "init":
         from sellbird.home import bundled_defaults, seed_home
+        shipped = shipped_files(bundled_defaults())          # before anything is copied
         made = seed_home(home(), bundled_defaults())
-        for f in unshipped(bundled_defaults(), made):       # e.g. what Sellbird learned about another business
+        for f in [f for f in made if shipped is not None and f not in shipped]:       # e.g. what Sellbird learned about another business
             (home() / f).unlink(); made.remove(f)
         env = home() / ".env"
         if not env.exists():
@@ -299,13 +300,15 @@ def configure(parser):
     return go
 
 
-def unshipped(source, made: list[str]) -> list[str]:
-    """Files just copied from a Sellbird checkout that Sellbird itself doesn't ship."""
+def shipped_files(source) -> list[str] | None:
+    """What Sellbird itself ships, when its files come from a checkout (None = an installed package, all shipped)."""
     import subprocess
     if source is None or not (Path(source) / ".git").exists():
-        return []
-    shipped = subprocess.run(["git", "-C", str(source), "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
-    return [f for f in made if f not in shipped]
+        return None
+    got = subprocess.run(["git", "-C", str(source), "ls-files"], capture_output=True, text=True)
+    if got.returncode:
+        raise Refused(f"git can't list Sellbird's own files, so nothing was copied: {got.stderr.strip()[:200]}")
+    return got.stdout.splitlines()
 
 
 def guard_writer() -> None:
