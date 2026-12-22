@@ -124,6 +124,7 @@ def clear(home, country=True, offer=True, code="AE"):
     s = yaml.safe_load((home / "revenue.yaml").read_text())
     if country:
         s["countries"][code]["cold_contact"] = "open"
+    s["open_questions"] = []
     for svc in s["services"].values():
         svc["founder_approved"] = offer
     (home / "revenue.yaml").write_text(yaml.safe_dump(s))

@@ -44,7 +44,7 @@ def _timing(ev: list[dict]) -> tuple[int, dict]:
 async def _one(book, state, r: dict) -> tuple[tuple, dict]:
     s, cid = book.settings, r["company_id"]
     domain = book.domain(r)
-    ev = [{"kind": e["kind"], "claim": e["claim"], "service": e.get("service") or "", "proof": _kind_of_proof(book, domain, e),
+    ev = [{"id": e["id"], "kind": e["kind"], "claim": e["claim"], "service": e.get("service") or "", "proof": _kind_of_proof(book, domain, e),
            "source_url": e["source_url"], "as_of": e.get("as_of") or "", "seen_on": e["seen_on"], "due": e.get("due") or "", "passed": passed(e)}
           for e in book.rows("SELECT * FROM evidence WHERE company_id=? ORDER BY id", (cid,))]
     listed = {b["prospect_id"]: b for b in book.rows("SELECT * FROM buyers WHERE company_id=?", (cid,))}
@@ -58,12 +58,13 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
     gone = [x.replace("_", " ") for x in want if x not in have]
 
     needs, offer = book._needs(cid), book.offer(cid)
-    top = next((e for e in ev if needs and e["claim"] == needs[0][1]["claim"] and e["kind"] == needs[0][1]["kind"]), None)
+    top = next((e for e in ev if needs and e["id"] == needs[0][1]["id"]), None)
     order, timing = _timing(ev)
     steps = [(i["decision"], i["detail"]["via"], p.full_name()) for p in people if (i := book.decision(p.id, "intro"))]
     route = next((x for want_ in ("introduced", "agreed", "asked", "to_ask") for x in steps if x[0] == want_), None)
     # A plan that may be over is not a current need. Training plans run for a year at most.
-    undated = top is not None and top["kind"] == "stated_need" and not top["due"] and s.get("plans_need_end_date", False)
+    may_be_over = [e for e in ev if e["kind"] == "stated_need" and not e["due"] and s.get("plans_need_end_date", False)]
+    undated = top in may_be_over
     checks = {
         "need": {"status": "unknown", "note": NONE} if top is None else
                 {"status": "partly", "note": f"plan has no end date, so it may be over, {top['service']}: {top['claim']}"} if undated else
@@ -99,8 +100,8 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
             "free_help": offer["educational"], "offer": offer["consideration"], "founder_approved_offer": bool(offer.get("founder_approved")),
             # The only claims a message may state as fact. Inferred ones are questions to ask, not facts to tell.
             "may_state": [{"claim": e["claim"], "source_url": e["source_url"]} for e in ev
-                          if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"] and not (undated and e["kind"] == "stated_need")],
-            "ask_do_not_state": [e["claim"] for e in ev if e["proof"] == "inferred" or (undated and e is top)],
+                          if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"] and e not in may_be_over],
+            "ask_do_not_state": [e["claim"] for e in ev if e["proof"] == "inferred" or (e in may_be_over and e["proof"] == "verified")],
             "write_to": [f"{b['name']}, {b['title']} ({b['role'].replace('_', ' ')})" for b in buyers if b["current"]] or NONE,
             "cold_email": r["cold_contact"], "why_blocked": book.cold_verdict(cid, next((p.id for p in people if book.current(listed[p.id])), "")) or "each person is checked again before sending",
         },

@@ -207,6 +207,9 @@ class Stage:
             await db.execute("UPDATE outbox SET status='approved', approved_by='you' WHERE id=?", (first["id"],)); await db.commit()
         check(await self.drain() == [], "marked approved in the database but not signed: not sent")
         await self.sign(first); await self.due(first)
+        if any(q.get("first") for q in self.book.settings["open_questions"]):
+            check(await self.drain() == [] and "before this is answered" in (await self.state.get_outbox_item(first["id"]))["error"], "signed, but a question that stops everything is open: not sent")
+        self.settings(lambda s: s.update(open_questions=[])); await self.due(first)
         check(await self.drain() == [] and "cold contact" in (await self.state.get_outbox_item(first["id"]))["error"], "signed, but the country is on hold: not sent")
         self.settings(lambda s: s["countries"]["AE"].update(cold_contact="open")); await self.due(first)
         check(await self.drain() == [] and "founder has not approved" in (await self.state.get_outbox_item(first["id"]))["error"], "country open, offer not approved by the founder: not sent")

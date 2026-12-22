@@ -37,6 +37,9 @@ build/
 
 # Workspaces: only settings and our own two skill files are shared.
 # Research, drafts and private.yaml name real people and companies.
+# workspaces/approver.json holds the locked approval key.
+workspaces/*
+!workspaces/*/
 workspaces/*/*
 !workspaces/*/revenue.yaml
 !workspaces/*/sellbird.yaml

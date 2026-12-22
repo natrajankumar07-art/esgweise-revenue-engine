@@ -22,7 +22,7 @@ Always use `rev`. Plain `sellbird` can't run or send from a workspace: it stops 
 | Write the campaign | `run` | anyone |
 | Read each email, then approve or reject it | `approve` (one passphrase at the end covers the batch) | Kumar, in a terminal |
 | Stop an email for good, even an approved one | `reject ID` | anyone |
-| Track a warm introduction | `intro NAME --via "Who"`, then `intro NAME asked --follow-up 2027-01-12`, later `agreed`, `introduced --outcome "..."`, `declined` or `no_answer`. `intro` alone lists them | anyone; sends nothing |
+| Track a warm introduction | `intro NAME --via "Who"`, then `intro NAME asked --follow-up 2027-01-12`, later `agreed`, `introduced --outcome "..."`, `declined` or `no_answer`. `intro` alone lists them; `intro NAME` shows one | anyone; sends nothing |
 | Qualify a lead that replied or was introduced | `qualify NAME qualified` | Kumar |
 | Brief the founder | `brief NAME` | anyone |
 | Record the founder's answer | `founder NAME accepted --said "..."` | Kumar |
@@ -30,7 +30,7 @@ Always use `rev`. Plain `sellbird` can't run or send from a workspace: it stops 
 | Record the opportunity | `deal NAME proposal --value 1000 --founder-said "..."`, later `won` (also needs the founder's words) or `lost` | Kumar |
 | Pipeline and revenue by campaign | `report` | anyone |
 
-A cold email leaves only when all of these are true: you approved the account, you signed that exact email with `approve` (an edit, a second send or a copied approval needs a new one), the founder approved the offer (`founder_approved: true` in `revenue.yaml`), the country is `open`, the person's job was confirmed in the last 180 days, no sister workspace has an opt-out from them or wrote to that company in 90 days, and sending isn't paused.
+A cold email leaves only when all of these are true: you approved the account, you signed that exact email with `approve` (an edit, a second send or a copied approval needs a new one), the founder approved the offer (`founder_approved: true` in `revenue.yaml`), the country is `open`, the person's job was confirmed in the last 180 days, no sister workspace has an opt-out from them or wrote to that company in 90 days, and sending isn't paused. A question marked `first` in `open_questions` stops cold email until you delete it.
 
 **How `intel` orders accounts:** first the call (qualified, research first, weak fit, no evidenced need, rejected), then timing (someone buying now, a date ahead, nothing known, a date that passed), then whether someone can introduce us, then fit. *Qualified* needs all of: a need the company states itself in a primary source, tier A or B, a current buyer in a required role, and nobody already doing the work. A stated plan with a `due` date stops counting 30 days before it ends. In Corporate Training a plan with no end date is never *qualified*. Anyone who opted out, in any workspace, is left out, and a company that did is *do not contact*. Anything missing is listed as not known and never counts in the account's favour.
 

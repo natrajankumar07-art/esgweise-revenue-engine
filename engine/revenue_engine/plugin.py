@@ -34,6 +34,10 @@ async def target_gate(check):
             return Cancel(why)
         if why:
             return Hold(why)
+        to = check.prospect
+        told = book.opted_out(book.domain({"company_id": to.company_id}), item.get("to_email") or "", to.first_name, to.last_name)
+        if told:
+            return Cancel(f"they asked {told} not to write again")
         state, why = book.elsewhere(item.get("to_email") or "")
         if state:
             return (Cancel if state == "stop" else Hold)(why)
@@ -68,6 +72,7 @@ def passphrase(owner: str, again: bool = False) -> str:
 
 def _pick_account(book: Book, text: str) -> dict:
     hits = [a for a in book.rows("SELECT * FROM accounts") if a["company_id"] == text or text.lower() in a["name"].lower()]
+    hits = [a for a in hits if a["name"].lower() == text.lower()] or hits
     if len(hits) != 1:
         raise Refused(f"'{text}' matches {len(hits)} accounts" + (": " + ", ".join(h["name"] for h in hits) if hits else ""))
     return hits[0]
@@ -78,8 +83,9 @@ async def _pick_person(book: Book, state, text: str):
               for p in await state.get_contacts_for_company(a["company_id"])]
     hits = [p for p in people if p.id == text or (p.email and p.email == text.lower())
             or text.lower() in f"{p.first_name} {p.last_name}".lower()]
+    hits = [p for p in hits if p.full_name().lower() == text.lower()] or hits
     if len(hits) != 1:
-        raise Refused(f"'{text}' matches {len(hits)} people in this workspace's accounts")
+        raise Refused(f"'{text}' matches {len(hits)} people in this workspace's accounts" + "".join(f"; {p.full_name()}, {p.company}: {p.id}" for p in hits))
     return hits[0]
 
 
@@ -157,7 +163,11 @@ async def run(args) -> None:
                 print("  " + line)
             return
         p = await _pick_person(book, state, args.person)
-        got = await book.intro(state, p.id, args.status, args.via, args.outcome, args.follow_up,
+        if not args.status and not args.via:                    # looking is not recording
+            i = book.decision(p.id, "intro")
+            print(f"  {p.full_name()}, {p.company}: " + (f"{i['decision'].replace('_', ' ')}, via {i['detail']['via']}" if i else "no introduction recorded"))
+            return
+        got = await book.intro(state, p.id, args.status or "to_ask", args.via, args.outcome, args.follow_up,
                                owner if sys.stdin.isatty() else "assistant")
         print(f"  Recorded: {p.full_name()}, {p.company}, via {got['via']}: {got['status'].replace('_', ' ')}. Nothing was sent.")
     elif args.do == "later":
@@ -191,6 +201,7 @@ async def run(args) -> None:
         p = await _pick_person(book, state, args.person)
         if p.status == "opted_out" or book.opted_out(book.domain({"company_id": p.company_id}), p.email, p.first_name, p.last_name):
             raise Refused("this person opted out")
+        await book.sync(state, p.company_id); p = await state.get_prospect(p.id)        # today's facts and offer
         from sellbird.agents.writer import Writer, _names, load_email_rules
         from sellbird.brain import Brain
         from sellbird.config import load_config
@@ -257,7 +268,7 @@ def configure(parser):
     sub.add_parser("approver")
     sub.add_parser("approve").add_argument("id", nargs="?", default="")
     sub.add_parser("reject").add_argument("id")
-    x = sub.add_parser("intro"); x.add_argument("person", nargs="?", default=""); x.add_argument("status", nargs="?", choices=INTRO, default="to_ask")
+    x = sub.add_parser("intro"); x.add_argument("person", nargs="?", default=""); x.add_argument("status", nargs="?", choices=INTRO)
     x.add_argument("--via", default=""); x.add_argument("--outcome", default=""); x.add_argument("--follow-up", default="")
     x = sub.add_parser("later"); x.add_argument("person"); x.add_argument("--on", required=True); x.add_argument("--why", required=True)
     sub.add_parser("candidates").add_argument("file", nargs="?", default="")
@@ -280,9 +291,31 @@ def configure(parser):
     return go
 
 
+def guard_writer() -> None:
+    """Sellbird's Writer, held to this workspace's rules: today's facts, only
+    approved accounts, and one company's facts never in another's emails."""
+    from sellbird.agents.writer import Writer
+    if hasattr(Writer, "_rev"):
+        return
+    run, group = Writer.run, Writer._group_prospects
+    Writer._rev = True
+
+    async def run_ours(self):
+        await Book(home()).before_writing(self.state)
+        return await run(self)
+
+    def one_company_each(self, prospects):
+        by = {}
+        for p in prospects:
+            by.setdefault(p.company_id, []).append(p)
+        return {f"{people[0].company}: {key}": batch for people in by.values() for key, batch in group(self, people).items()}
+    Writer.run, Writer._group_prospects = run_ours, one_company_each
+
+
 def install(registry):
     from revenue_engine.isolate import _config_guard
     _config_guard()
     approval.close_other_ways(lambda: home())
+    guard_writer()
     registry.add_send_rule("revenue.target", target_gate)
     registry.add_cli_command("revenue", configure, help="Accounts, gates and attribution for this workspace")
