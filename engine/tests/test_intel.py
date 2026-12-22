@@ -282,6 +282,8 @@ def test_the_command_reads_only_and_sends_nothing(tmp_path):
 
 def test_a_database_from_before_this_version_still_reads(env):
     home, book, state = env
+    with sqlite3.connect(state.db_path) as db:       # an account always has its company in Sellbird's database
+        db.execute("INSERT INTO companies (id, name, domain) VALUES ('c', 'Old', 'x.example.com')")
     with sqlite3.connect(book.path) as db:
         db.execute("INSERT INTO accounts (company_id, name, country, segment) VALUES ('c', 'Old', 'AE', 'Listed company')")
         db.execute("INSERT INTO evidence (company_id, kind, claim, source_url, seen_on) VALUES ('c', 'profile', 'x', 'https://x.example.com', ?)", (TODAY,))

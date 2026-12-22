@@ -162,6 +162,25 @@ class Book:
             other = self.rows("SELECT name, workspace FROM accounts WHERE workspace NOT IN ('', ?)", (self.settings["slug"],))
             if other:
                 raise Refused(f"this database holds accounts of workspace '{other[0]['workspace']}' ({other[0]['name']}), not '{self.settings['slug']}'")
+        self._check_unlabelled()
+
+    def _check_unlabelled(self) -> None:
+        """Accounts saved before accounts carried their workspace must prove they
+        belong here: they are in this workspace's own Sellbird database, and
+        their segment and services are this workspace's. Else nothing opens."""
+        old = [a for a in self.rows("SELECT * FROM accounts") if not a.get("workspace")]
+        if not old:
+            return
+        known, sellbird = set(), self.home / "data" / "sellbird.db"
+        if sellbird.is_file():
+            with closing(sqlite3.connect(f"file:{sellbird}?mode=ro", uri=True, timeout=20)) as db:
+                known = {i for (i,) in db.execute("SELECT id FROM companies")}
+        used = {(e["company_id"], e.get("service")) for e in self.rows("SELECT * FROM evidence") if e["kind"] in ("stated_need", "observed_gap")}
+        for a in old:
+            foreign = [s for cid, s in used if cid == a["company_id"] and s and s not in self.settings["services"]]
+            if a["company_id"] not in known or a["segment"] not in self.settings["segments"] or foreign:
+                raise Refused(f"{a['name']} has no workspace label and doesn't match '{self.settings['slug']}'. "
+                              "This database may belong to another workspace; nothing was changed")
 
     def _db(self):
         db = sqlite3.connect(self.path, timeout=20)
@@ -703,7 +722,7 @@ class Book:
         for pid, p in (await self._people(state)).items():
             rec = await state.person_record(pid)
             lead, f, name = self.decision(pid, "lead"), self.decision(pid, "founder"), p.full_name()
-            if p.status == "opted_out" or rec["person"]["stage"] in ("won", "lost"):
+            if self.asked_to_stop(rec["person"]) or rec["person"]["stage"] in ("won", "lost"):
                 continue
             i, wait = self.decision(pid, "intro"), self.waits_until(pid, rec)
             if wait:
@@ -737,7 +756,10 @@ class Book:
         """The first thing this account still needs, in the order it's needed."""
         if r["target"] != "approved":
             return "your yes or no as a target" if r["target"] == "proposed" else "nothing: you rejected it"
-        people = [p for p in await state.get_contacts_for_company(r["company_id"]) if p.status != "opted_out"]
+        if self.opted_out(self.domain(r)):
+            return "nothing: they asked us not to write"
+        people = [p for p in await state.get_contacts_for_company(r["company_id"])
+                  if p.status != "opted_out" and not self.opted_out(self.domain(r), p.email, p.first_name, p.last_name)]
         for p in people:
             if wait := self.waits_until(p.id, await state.person_record(p.id)):
                 return f"{wait['on']}, when {p.full_name()} asked to talk again"

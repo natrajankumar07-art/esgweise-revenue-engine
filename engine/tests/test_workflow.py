@@ -720,6 +720,8 @@ def test_the_real_workspaces_are_complete_and_closed(name, tmp_path):
 def test_a_workspace_from_the_first_version_still_opens(env):
     """The live ESGweise database has no as_of or service columns until `load` adds them."""
     home, book, state = env
+    with sqlite3.connect(state.db_path) as db:       # an account always has its company in Sellbird's database
+        db.execute("INSERT INTO companies (id, name, domain) VALUES ('c', 'Old', 'x.example.com')")
     with sqlite3.connect(book.path) as db:
         db.execute("INSERT INTO accounts (company_id, name, country, segment) VALUES ('c', 'Old', 'AE', 'Listed company')")
         db.execute("INSERT INTO evidence (company_id, kind, claim, source_url, seen_on) VALUES ('c', 'need', 'x', 'https://x.example.com', ?)", (TODAY,))

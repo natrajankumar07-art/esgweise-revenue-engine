@@ -222,3 +222,41 @@ def test_older_accounts_get_their_workspace_on_the_next_load(env):
     go(book.load(state, [account()])); book.write("UPDATE accounts SET workspace = ''")
     book.upgrade()
     assert book.rows("SELECT workspace FROM accounts") == [{"workspace": "esgweise"}]
+
+
+@pytest.mark.parametrize("whole_folder", [False, True])
+def test_an_unlabelled_database_from_another_workspace_is_never_adopted(three, whole_folder):
+    root, spaces = three
+    spaces["esgweise"][0].write("UPDATE accounts SET workspace = ''")
+    for f in ("revenue.db", "sellbird.db") if whole_folder else ("revenue.db",):
+        (root / "riskweise/data" / f).write_bytes((root / "esgweise/data" / f).read_bytes())
+    for _ in range(2):          # and trying again doesn't help
+        with pytest.raises(Refused, match="may belong to another workspace"):
+            Book(root / "riskweise").upgrade()
+    with sqlite3.connect(root / "riskweise/data/revenue.db") as c:
+        assert {w for (w,) in c.execute("SELECT workspace FROM accounts")} == {""}
+    Book(root / "esgweise").upgrade()       # its own unlabelled accounts are still accepted
+    assert {a["workspace"] for a in Book(root / "esgweise").rows("SELECT workspace FROM accounts")} == {"esgweise"}
+
+
+def test_the_to_do_list_and_report_respect_a_sister_opt_out(three):
+    root, spaces = three
+    book, state = spaces["esgweise"]
+    p = people(book, state, "Shared Example")["Esgweise"]
+    go(book.decide_target(state, p.company_id, "approved", "x", BY)); reply(state, p.id)
+    assert any(p.full_name() in x for x in go(book.todo(state)))
+    go(spaces["riskweise"][1].add_suppression("domain", "shared.example.com", "opted_out"))
+    assert not any(p.full_name() in x for x in go(book.todo(state)))
+    row = next(a for a in go(book.summary(state))["accounts"] if a["name"] == "Shared Example")
+    assert row["waiting"] == "nothing: they asked us not to write"
+
+
+@pytest.mark.parametrize("change", ["UPDATE accounts SET company_id = 'unknown' || company_id", "UPDATE accounts SET segment = 'Not ours'",
+                                    "UPDATE evidence SET service = 'Not ours' WHERE kind = 'stated_need'"])
+def test_each_sign_of_a_foreign_database_is_enough_alone(three, change):
+    root, spaces = three
+    book, _ = spaces["riskweise"]
+    book.write("UPDATE accounts SET workspace = ''"); Book(root / "riskweise")
+    book.write(change)
+    with pytest.raises(Refused, match="may belong to another workspace"):
+        Book(root / "riskweise")
