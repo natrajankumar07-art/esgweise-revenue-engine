@@ -71,7 +71,7 @@ def test_the_send_gate_knows_a_person_who_opted_out_under_another_address(three,
     p = people(book, state, "Shared Example")["Esgweise"]
     book = clear(root / "esgweise"); go(book.decide_target(state, p.company_id, "approved", "x", BY))
     monkeypatch.setattr(plugin, "home", lambda: root / "esgweise"); monkeypatch.setattr(plugin.approval, "problem", lambda *a: ("", ""))
-    check = SimpleNamespace(item={"to_email": "e.b@shared.example.com"}, config=None, cold=True, prospect=p)
+    check = SimpleNamespace(item={"to_email": "e.b@shared.example.com", "created_at": "2099-01-01T00:00:00"}, config=None, cold=True, prospect=p)
     assert go(plugin.target_gate(check)) is None
     with sqlite3.connect(root / "riskweise/data/sellbird.db") as c:
         c.execute("UPDATE prospects SET first_name=?, last_name=?, email='other@shared.example.com', status='opted_out' WHERE company_id IN (SELECT id FROM companies WHERE domain='shared.example.com')", (p.first_name, p.last_name))
@@ -260,3 +260,149 @@ def test_each_sign_of_a_foreign_database_is_enough_alone(three, change):
     book.write(change)
     with pytest.raises(Refused, match="may belong to another workspace"):
         Book(root / "riskweise")
+
+
+# ── second review, 23 December 2026 ──
+
+def change(home, f):
+    s = yaml.safe_load((home / "revenue.yaml").read_text()); f(s); (home / "revenue.yaml").write_text(yaml.safe_dump(s)); return Book(home)
+
+
+def approved(book, state, name="Northwind Example PJSC"):
+    go(book.decide_target(state, next(r["company_id"] for r in book.rank() if r["name"] == name), "approved", "x", BY))
+
+
+def test_deleting_the_last_open_question_leaves_a_working_workspace(env):
+    home, book, state = env
+    go(book.load(state, [account()]))
+    for empty in (None, "gone"):
+        b = change(home, lambda s: s.update(open_questions=None) if empty is None else s.pop("open_questions"))
+        assert go(b.todo(state)) and go(b.summary(state)) and build(b, state)
+
+
+def test_an_address_typed_in_capitals_still_matches_the_reply(env):
+    _, book, state = env
+    go(book.load(state, [account()]))
+    a = account(); a["buyers"][0]["email"] = f" S.Rivers@{D.title()} "
+    go(book.load(state, [a]))
+    assert go(state.get_prospect_by_email(f"s.rivers@{D}")).first_name == "Sam"
+
+
+def test_a_running_plan_comes_before_a_stronger_one_that_may_be_over(three):
+    _, spaces = three
+    book, state = spaces["training"]; s = book.settings; d = "two.example.com"
+    best, weaker = sorted(s["services"], key=lambda x: -s["services"][x].get("fit", 1.0))[0], sorted(s["services"], key=lambda x: s["services"][x].get("fit", 1.0))[0]
+    a = account("Two Example", d, segment=next(iter(s["segments"])), evidence=[ev("stated_need", "UNDATED", d, best), ev("stated_need", "DATED", d, weaker) | {"due": str(date.today() + timedelta(days=200))}])
+    a["buyers"] = []
+    go(book.load(state, [a])); cid = next(r["company_id"] for r in book.rank() if r["name"] == "Two Example")
+    assert s["services"][best].get("fit", 1.0) > s["services"][weaker].get("fit", 1.0) and book.offer(cid)["service"] == weaker
+
+
+@pytest.mark.parametrize("days,due,counts", [(30, "", True), (120, "", False), (120, SOON, True)])
+def test_an_undated_buying_signal_is_news_for_ninety_days(env, days, due, counts):
+    _, book, state = env
+    e = ev("intent", "TENDER", D) | {"as_of": str(date.today() - timedelta(days=days))} | ({"due": due} if due else {})
+    a = account(); a["evidence"].append(e); go(book.load(state, [a])); r = build(book, state)[0]
+    assert ("TENDER" in book.rank()[0]["intent"]) == counts and ("TENDER" in str(r["campaign"]["may_state"])) == counts and ("TENDER" in str(r["checks"]["timing"])) == counts
+
+
+def test_the_writer_is_told_what_is_only_a_guess(env):
+    _, book, state = env
+    a = account(); a["evidence"] += [ev("observed_gap", "MY-GUESS", D, GHG), ev("trigger", "HEARSAY", D) | {"url": "https://news.example.org/x"}, ev("trigger", "OFFICIAL", D)]
+    go(book.load(state, [a])); notes = people(book, state)["Sam"].personalization_notes.split(" | ")
+    asks = [n for n in notes if n.startswith("NOT CONFIRMED")]
+    assert len(asks) == 2 and "MY-GUESS" in str(asks) and "HEARSAY" in str(asks) and any(n.startswith("OFFICIAL") for n in notes)
+
+
+@pytest.mark.parametrize("how", ["service", "wording"])
+def test_an_email_with_an_earlier_offer_is_never_sent(env, monkeypatch, how):
+    home, book, state = env
+    a = account(); go(book.load(state, [a])); book = clear(home); approved(book, state)
+    p = people(book, state)["Sam"]; item = {"to_email": f"sam@{D}", "created_at": "2099-01-01T00:00:00"}
+    monkeypatch.setattr(plugin, "home", lambda: home); monkeypatch.setattr(plugin.approval, "problem", lambda *a: ("", ""))
+    gate = lambda i: go(plugin.target_gate(SimpleNamespace(item=i, config=None, cold=True, prospect=p)))
+    assert gate(item) is None
+    old = {**item, "created_at": "2020-01-01T00:00:00"}
+    if how == "service":
+        a["evidence"] = [ev("stated_need", "Another need.", D, GHG)]
+        go(book.load(state, [a]))
+    else:
+        change(home, lambda s: s["services"][CLIMATE].update(consideration="Something else."))
+        assert "has changed" in gate(item).reason          # held until the Writer has the new wording
+        go(Book(home).before_writing(state))
+    assert "earlier offer" in gate(old).reason and gate(item) is None
+
+
+def test_a_reload_that_cannot_finish_changes_nothing(env):
+    _, book, state = env
+    a = account(); a["buyers"][0].pop("email", None); go(book.load(state, [a, account("Meadow Example", "meadow.example.com")]))
+    before = book.rows("SELECT * FROM buyers ORDER BY 1") + book.rows("SELECT * FROM evidence ORDER BY id")
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("INSERT INTO prospects (id, first_name, last_name, email, linkedin_url, company_id) SELECT 'x', 'Samuel', 'Rivers', 'taken@example.com', 'https://li.example.com/x', id FROM companies WHERE domain = 'meadow.example.com'")
+    for field, value in (("email", "Taken@example.com"), ("linkedin", "https://li.example.com/x")):
+        for first in ("Sam", "Newcomer"):              # someone we know, and someone new
+            bad = account(); bad["buyers"][0].update({"first_name": first, field: value})
+            with pytest.raises(Refused, match="already saved for Samuel Rivers at Meadow"):
+                go(book.load(state, [bad]))
+    two = account(); two["buyers"][0]["email"] = two["buyers"][1]["email"] = "same@example.com"
+    with pytest.raises(Refused, match="two people"):
+        go(book.load(state, [two]))
+    assert before == book.rows("SELECT * FROM buyers ORDER BY 1") + book.rows("SELECT * FROM evidence ORDER BY id")
+
+
+@pytest.mark.parametrize("key", ["segments", "countries", "scale"])
+def test_a_renamed_setting_names_the_account(env, key):
+    home, book, state = env
+    go(book.load(state, [account()])); a = book.rows("SELECT * FROM accounts")[0]
+    old = {"segments": a["segment"], "countries": a["country"], "scale": "large"}[key]
+    b = change(home, lambda s: s[key].update({"Renamed": s[key].pop(old)}))
+    with pytest.raises(Refused, match="Northwind.*no longer has"):
+        b.rank()
+
+
+def test_a_rejected_lead_gets_no_meeting(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    assert any("Agree a time with Sam" in x for x in go(book.todo(state)))
+    go(book.qualify(state, sam.id, {"reason": "conflict"}, "rejected", BY))
+    assert not any("Sam Rivers" in x for x in go(book.todo(state))) and all(not r["founder_accepted"] for r in go(book.report(state)).values())
+
+
+@pytest.mark.parametrize("how", ["introduced", "asked", "lead"])
+def test_no_cold_email_to_someone_we_already_talk_to(env, how):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    item, = queue(state, sam.id)
+    assert book.cold_verdict(sam.company_id, sam.id) == ""
+    if how == "lead":
+        go(book.qualify(state, sam.id, {"reason": "no budget"}, "rejected", BY))
+    else:
+        go(book.intro(state, sam.id, how, "Dana", "met", SOON, BY))
+    assert "no cold email" in book.cold_verdict(sam.company_id, sam.id)
+    assert go(state.get_outbox_item(item))["status"] == ("approved" if how == "asked" else "rejected")
+
+
+def test_a_buyer_parked_for_lack_of_facts_comes_back_with_them(env):
+    _, book, state = env
+    go(book.load(state, [account()]))
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE prospects SET status = CASE first_name WHEN 'Sam' THEN 'no_tip' ELSE 'contacted' END")
+    go(book.load(state, [account()])); who = people(book, state)
+    assert (who["Sam"].status, who["Lee"].status) == ("new", "contacted")
+
+
+def test_setting_up_takes_only_files_sellbird_ships(tmp_path):
+    src = tmp_path / "sellbird"; (src / "skills").mkdir(parents=True)
+    for f in ("shipped.md", "competitive_intel.md"):
+        (src / "skills" / f).write_text(f)
+    subprocess.run(["git", "init", "-q", str(src)], check=True); subprocess.run(["git", "-C", str(src), "add", "skills/shipped.md"], check=True)
+    assert plugin.unshipped(src, ["skills/shipped.md", "skills/competitive_intel.md"]) == ["skills/competitive_intel.md"]
+
+
+def test_every_target_country_has_official_sources(three):
+    _, spaces = three
+    ends = {"AE": ".ae", "QA": ".qa", "KW": ".kw", "OM": ".om", "SA": ".sa", "BH": ".bh", "IN": ".in"}
+    for n, (book, _) in spaces.items():
+        for c in book.settings["countries"]:
+            assert any(d.endswith(ends[c]) for d in book.settings["primary_sources"]), (n, c)

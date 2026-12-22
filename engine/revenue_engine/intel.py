@@ -35,7 +35,7 @@ def _timing(ev: list[dict]) -> tuple[int, dict]:
         if hits:
             first = min(hits, key=lambda e: e["due"] or "9999")
             return order, {"status": status, "note": first["claim"] + (f" (due {first['due']})" if first["due"] else "")}
-    old = [e for e in ev if e["passed"]]
+    old = [e for e in ev if e["passed"] and e["due"]]
     if old:
         return 4, {"status": "not met", "note": f"too late, due {old[-1]['due']}: {old[-1]['claim']}"}
     return 3, {"status": "unknown", "note": NONE}

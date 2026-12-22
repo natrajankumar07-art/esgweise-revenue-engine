@@ -80,7 +80,7 @@ services:
 weights: {segment: 20, country: 15, need: 45, scale: 20}   # adds up to 100. Judgement, to be corrected by real replies.
 observed_gap: 0.4              # a gap we inferred counts for less than work the company says it is doing (1.0)
 secondary_source: 0.5          # a claim from anyone but the company, a regulator or an exchange counts half
-primary_sources: [dfm.ae, adx.ae, qe.com.qa, boursakuwait.com.kw, centralbank.ae, uaecma.gov.ae]   # a target's own file host goes in private.yaml
+primary_sources: [dfm.ae, adx.ae, centralbank.ae, uaecma.gov.ae, qe.com.qa, qcb.gov.qa, qfma.org.qa, boursakuwait.com.kw, cbk.gov.kw, cma.gov.kw, msx.om, cbo.gov.om, fsa.gov.om, bahrainbourse.com, cbb.gov.bh, saudiexchange.sa, sama.gov.sa, cma.gov.sa, nseindia.com, bseindia.com, sebi.gov.in, rbi.org.in]   # a target's own file host goes in private.yaml
 scale: {large: 1.0, mid: 0.7, small: 0.3}    # yearly income: large from AED 500m, mid from AED 100m. The founder's fee floor is unknown.
 tiers: {A: {total: 75, need: 0.8}, B: {total: 50, need: 0.4}}          # below B is C. "?" means no verified need yet
 incumbent_penalty: 15          # an adviser already does this same work

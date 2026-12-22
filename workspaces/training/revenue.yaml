@@ -74,7 +74,7 @@ weights: {segment: 20, country: 15, need: 45, scale: 20}
 observed_gap: 0.4
 plans_need_end_date: true      # a stated training plan without `due` may be over, so it is "research first", never "qualified"
 secondary_source: 0.5
-primary_sources: [dfm.ae, adx.ae, centralbank.ae, cbb.gov.bh, sama.gov.sa, bahrainbourse.com]   # a target's own file host goes in private.yaml
+primary_sources: [dfm.ae, adx.ae, centralbank.ae, uaecma.gov.ae, qe.com.qa, qcb.gov.qa, qfma.org.qa, boursakuwait.com.kw, cbk.gov.kw, cma.gov.kw, msx.om, cbo.gov.om, fsa.gov.om, bahrainbourse.com, cbb.gov.bh, saudiexchange.sa, sama.gov.sa, cma.gov.sa, nseindia.com, bseindia.com, sebi.gov.in, rbi.org.in]   # a target's own file host goes in private.yaml
 scale: {large: 1.0, mid: 0.9, small: 0.6}   # smaller firms are core here, unlike ESGweise
 tiers: {A: {total: 75, need: 0.8}, B: {total: 50, need: 0.4}}
 incumbent_penalty: 15

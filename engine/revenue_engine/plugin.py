@@ -34,6 +34,9 @@ async def target_gate(check):
             return Cancel(why)
         if why:
             return Hold(why)
+        why = book.offer_changed(check.prospect.company_id, item)
+        if why:
+            return (Cancel if why.startswith("REJECTED") else Hold)(why)
         to = check.prospect
         told = book.opted_out(book.domain({"company_id": to.company_id}), item.get("to_email") or "", to.first_name, to.last_name)
         if told:
@@ -97,6 +100,8 @@ async def run(args) -> None:
     if args.do == "init":
         from sellbird.home import bundled_defaults, seed_home
         made = seed_home(home(), bundled_defaults())
+        for f in unshipped(bundled_defaults(), made):       # e.g. what Sellbird learned about another business
+            (home() / f).unlink(); made.remove(f)
         env = home() / ".env"
         if not env.exists():
             env.write_text("# Keys for this workspace only. See .env.example for the names.\n"); env.chmod(0o600)
@@ -289,6 +294,15 @@ def configure(parser):
             print(f"  Refused: {e}", file=sys.stderr)
             raise SystemExit(1)
     return go
+
+
+def unshipped(source, made: list[str]) -> list[str]:
+    """Files just copied from a Sellbird checkout that Sellbird itself doesn't ship."""
+    import subprocess
+    if source is None or not (Path(source) / ".git").exists():
+        return []
+    shipped = subprocess.run(["git", "-C", str(source), "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
+    return [f for f in made if f not in shipped]
 
 
 def guard_writer() -> None:

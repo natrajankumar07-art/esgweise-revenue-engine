@@ -16,7 +16,7 @@ Target accounts, buyers, drafts and founder answers are private and stay on Kuma
 | 6. Pipeline and revenue | Built and tested on invented data only |
 
 ## Completed and tested
-Run with the commands in `engine/README.md`. 82 tests pass on Sellbird 0.5.0 (commit b9787e4).
+Run with the commands in `engine/README.md`. 102 tests pass on Sellbird 0.5.0 (commit b9787e4).
 
 | Item | Evidence |
 |---|---|
@@ -28,7 +28,7 @@ Run with the commands in `engine/README.md`. 82 tests pass on Sellbird 0.5.0 (co
 | Opt-outs in any workspace remove the person or company from `intel`, introductions and drafts | `test_an_opt_out_in_any_workspace_removes_the_person_or_the_company` |
 | A training plan with no end date, or ending within 30 days, is never qualified | `test_a_training_plan_without_an_end_date_is_never_qualified` |
 | The same company under a second website is refused; keys in settings are refused | `test_the_same_company_under_a_second_website_is_refused`, `test_secrets_in_settings_are_refused_and_private_questions_stay_beside_them` |
-| 23 problems from a code review: 22 fixed, the last recorded under Known limits | `test_safeguards.py` |
+| 37 problems found by two code reviews, fixed | `test_safeguards.py` |
 | An old database without workspace labels opens only in the workspace it belongs to; `todo` and the report respect opt-outs from sister workspaces | `test_safeguards.py` |
 | Only Kumar's signature on the exact email lets it send | `test_only_a_signed_approval_of_this_exact_email_sends` |
 | Introductions, qualification, founder's answer, meeting, proposal, won, report | `./rev all pilot`: 14 stages in each workspace, invented companies, network off |
@@ -48,7 +48,6 @@ Run with the commands in `engine/README.md`. 82 tests pass on Sellbird 0.5.0 (co
 | Nurture | "Not now" returns on its date | Nurture content |
 
 ## Known limits
-- If the founder changes an offer's wording after a draft is written, the draft keeps the old wording. Kumar reads every email before signing it.
 - A company that changes its name must be loaded under its old name until someone renames it here.
 - Training plans record an end date, not a start date.
 - Someone who opted out and is listed under another spelling and another address is not recognised.
