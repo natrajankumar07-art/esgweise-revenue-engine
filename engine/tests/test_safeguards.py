@@ -127,7 +127,7 @@ def test_one_website_is_one_company(env):
     go(book.load(state, [account()])); go(book.load(state, [account(domain=f"https://www.{D}/")]))
     assert len(book.rank()) == 1
     for bad in ([account("Another Firm", D)], [account("Bank Example", "b.example.com"), account("Finance Example", "www.b.example.com")]):
-        with pytest.raises(Refused, match="not both"):
+        with pytest.raises(Refused, match="not both|twice"):
             go(book.load(state, bad))
     assert [r["name"] for r in book.rank()] == ["Northwind Example PJSC"]
 
@@ -433,3 +433,105 @@ def test_the_founder_approves_words_and_an_edit_cancels_it(env):
         clear(home); b = change(home, lambda s: s["services"][CLIMATE].update(bad)); go(b.before_writing(state))
         assert "founder has not approved" in b.cold_verdict(sam.company_id, sam.id) and not build(b, state)[0]["campaign"]["founder_approved_offer"]
         change(home, lambda s: s["services"][CLIMATE].update(consideration=book.settings["services"][CLIMATE]["consideration"]))
+
+
+# ── third review, 23 December 2026 ──
+
+@pytest.mark.parametrize("kind", ["reply", "sequence"])
+def test_an_opt_out_elsewhere_stops_answers_too(three, monkeypatch, kind):
+    root, spaces = three
+    book, state = spaces["esgweise"]; p = people(book, state, "Shared Example")["Esgweise"]
+    monkeypatch.setattr(plugin, "home", lambda: root / "esgweise"); monkeypatch.setattr(plugin.approval, "problem", lambda *a: ("", ""))
+    check = SimpleNamespace(item={"to_email": "e@shared.example.com", "kind": kind}, config=None, cold=kind == "sequence", prospect=p)
+    assert kind == "sequence" or go(plugin.target_gate(check)) is None
+    go(spaces["riskweise"][1].add_suppression("domain", "shared.example.com", "opted_out"))
+    assert "asked riskweise not to write" in go(plugin.target_gate(check)).reason
+
+
+@pytest.mark.parametrize("written", ["shared.example.com", ["a.example.com, shared.example.com"], ["Pat <pat@shared.example.com>"]])
+def test_every_way_sellbird_reads_a_do_not_contact_list_counts(three, written):
+    root, spaces = three
+    f = root / "riskweise/sellbird.yaml"; f.write_text(f.read_text().replace("do_not_contact: []", f"do_not_contact: {written!r}"))
+    book = spaces["esgweise"][0]
+    assert book.opted_out("shared.example.com", "pat@shared.example.com") == "riskweise" and not book.opted_out("other.example.com", "x@other.example.com")
+
+
+def test_nothing_is_written_for_someone_who_opted_out_elsewhere(three):
+    root, spaces = three
+    book, state = spaces["esgweise"]; p = people(book, state, "Shared Example")["Esgweise"]
+    go(book.decide_target(state, p.company_id, "approved", "x", BY)); go(book.before_writing(state))
+    assert people(book, state, "Shared Example")["Esgweise"].score > 0
+    go(spaces["riskweise"][1].add_suppression("domain", "shared.example.com", "opted_out")); go(book.before_writing(state))
+    assert people(book, state, "Shared Example")["Esgweise"].score == 0
+
+
+def test_a_date_without_dashes_is_the_same_date(env):
+    _, book, state = env
+    for due, over in ((PAST, True), (SOON, False)):
+        a = account(); a["evidence"] = [ev("trigger", "RULE", D) | {"due": due.replace("-", "")}]
+        go(book.load(state, [a]))
+        assert book.rows("SELECT due FROM evidence")[0]["due"] == due and (book.evidence(book.rank()[0]["company_id"]) == []) == over
+
+
+def test_a_sellbird_database_from_another_workspace_is_refused(three):
+    root, _ = three
+    mine = (root / "riskweise/data/sellbird.db").read_bytes()
+    (root / "riskweise/data/sellbird.db").write_bytes((root / "esgweise/data/sellbird.db").read_bytes())
+    with pytest.raises(Refused, match="may belong to another workspace"):
+        Book(root / "riskweise")
+    (root / "riskweise/data/sellbird.db").write_bytes(mine); Book(root / "riskweise")
+
+
+def test_a_second_introducer_does_not_undo_the_first(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.intro(state, sam.id, "asked", "Dana", "", SOON, BY)); go(book.intro(state, sam.id, "to_ask", "Omar", "", "", BY))
+    assert "via Dana is at 'asked'" in book.cold_verdict(sam.company_id, sam.id)
+    go(book.intro(state, sam.id, "introduced", "Dana", "met", "", BY))
+    for step in ("to_ask", "declined"):
+        with pytest.raises(Refused, match="Dana already introduced"):
+            go(book.intro(state, sam.id, step, "Omar", "no", "", BY))
+    assert "via Dana is at 'introduced'" in book.cold_verdict(sam.company_id, sam.id)
+
+
+def test_an_old_size_without_a_band_is_not_known(env):
+    _, book, state = env
+    go(book.load(state, [account()])); book.write("UPDATE evidence SET service = '' WHERE kind = 'scale'")
+    assert book.rank()[0]["parts"]["scale"] == 0 and "not known" in str(book.rank()[0]["why"])
+
+
+def test_names_in_arabic_are_told_apart(env):
+    _, book, state = env
+    one, two = account("شركة المثال الأول", "one.example.com"), account("شركة المثال الثاني", "two.example.com")
+    for a in (one, two):
+        a["buyers"] = []
+    go(book.load(state, [one, two])); go(book.load(state, [one, two]))
+    assert len(book.rank()) == 2
+    with pytest.raises(Refused, match="not both"):
+        go(book.load(state, [{**one, "domain": "third.example.com"}]))
+
+
+def test_a_candidate_and_its_account_are_one_company(env):
+    _, book, state = env
+    assert go(book.suggest(state, [{"name": "Northwind", "domain": f"https://www.{D}/about", "url": f"https://{D}", "seen_on": TODAY}])) == 1
+    assert [c["domain"] for c in go(book.candidates(state))] == [D]
+    go(book.load(state, [account()])); assert go(book.candidates(state)) == []
+
+
+def test_a_company_listed_twice_in_a_file_is_refused(env):
+    _, book, state = env
+    with pytest.raises(Refused, match="twice"):
+        go(book.load(state, [account(), account(domain=f"www.{D}")]))
+    assert book.rank() == []
+
+
+@pytest.mark.parametrize("value", [0, -5])
+def test_a_win_never_erases_its_value(env, value):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, "proposal", 1000, "", BY, "scope"))
+    with pytest.raises(Refused, match="above 0"):
+        go(book.deal(state, sam.id, "won", value, "", BY, "signed"))
+    go(book.deal(state, sam.id, "won", None, "", BY, "signed"))
+    assert go(state.person_record(sam.id))["person"]["deal_value"] == 1000

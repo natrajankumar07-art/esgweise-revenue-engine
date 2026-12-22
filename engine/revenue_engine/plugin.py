@@ -28,6 +28,11 @@ async def target_gate(check):
     state, why = approval.problem(book, item, check.config)
     if state:
         return (Cancel if state == "cancel" else Hold)(why)
+    to = check.prospect             # an opt-out in any workspace stops every email, answers included
+    told = book.opted_out(book.domain({"company_id": getattr(to, "company_id", "") or ""}), item.get("to_email") or "",
+                          getattr(to, "first_name", "") or "", getattr(to, "last_name", "") or "")
+    if told:
+        return Cancel(f"they asked {told} not to write again")
     if check.cold:
         why = book.cold_verdict(getattr(check.prospect, "company_id", "") or "", getattr(check.prospect, "id", ""))
         if why.startswith("REJECTED"):
@@ -37,10 +42,6 @@ async def target_gate(check):
         why = book.offer_changed(check.prospect.company_id, item)
         if why:
             return (Cancel if why.startswith("REJECTED") else Hold)(why)
-        to = check.prospect
-        told = book.opted_out(book.domain({"company_id": to.company_id}), item.get("to_email") or "", to.first_name, to.last_name)
-        if told:
-            return Cancel(f"they asked {told} not to write again")
         state, why = book.elsewhere(item.get("to_email") or "")
         if state:
             return (Cancel if state == "stop" else Hold)(why)

@@ -365,7 +365,7 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="rev-pilot-") as t:
         spaces = Path(t).resolve() / "workspaces"; spaces.mkdir(); (spaces / ".pilot").write_text("")
         for w in names:
-            shutil.copytree(real / w, spaces / w, ignore=shutil.ignore_patterns("data", ".env", "research", "drafts"))
+            shutil.copytree(real / w, spaces / w, ignore=shutil.ignore_patterns("data", ".env", "private.yaml", "research", "drafts"))
             (spaces / w / "data").mkdir(); (spaces / w / ".env").write_text("")
 
         def run(w, stages=STAGES):

@@ -886,8 +886,14 @@ def test_one_report_joins_the_workspaces_and_never_hides_one_it_could_not_read(t
         assert rev(spaces, "all", *other).returncode == 2
 
 
-def test_the_whole_workflow_runs_in_every_workspace_across_restarts():
-    r = subprocess.run([str(ROOT / "engine" / "rev"), "all", "pilot"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+def test_the_whole_workflow_runs_in_every_workspace_across_restarts(tmp_path):
+    # With a private question open, as on Kumar's machine: the pilot must not depend on private files.
+    for n in ("esgweise", "riskweise", "training"):
+        (tmp_path / n / "skills").mkdir(parents=True)
+        for f in ("revenue.yaml", "sellbird.yaml", "skills/product_knowledge.md", "skills/social_buyer_question.md"):
+            (tmp_path / n / f).write_text((ROOT / "workspaces" / n / f).read_text())
+        (tmp_path / n / "private.yaml").write_text(yaml.safe_dump({"open_questions": [{"who": "founder", "first": "a private matter", "ask": "PRIVATE?"}]}))
+    r = subprocess.run([str(ROOT / "engine" / "rev"), "all", "pilot"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(tmp_path)})
     assert r.returncode == 0 and "PILOT PASSED" in r.stdout, r.stdout[-1500:] + r.stderr[-1500:]
 
 
