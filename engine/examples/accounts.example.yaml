@@ -1,0 +1,19 @@
+# The format `./rev NAME load FILE` reads, on an invented company. Save real files in workspaces/NAME/research/,
+# which Git ignores: they name real people. The file replaces everything known about an account.
+# as_of = the date the source speaks for. seen_on = the day you read it. Leave out what you couldn't find.
+- name: Northwind Example PJSC
+  domain: northwind.example.com
+  country: AE
+  segment: Listed company                      # from `segments` in this workspace's revenue.yaml
+  evidence:
+    - {kind: profile, claim: "Runs toll roads.", url: "https://northwind.example.com/report", as_of: 2026-06-30, seen_on: 2026-12-01}
+    # stated_need: they say they are doing or planning it. observed_gap: we inferred it, so it counts for less.
+    - {kind: stated_need, service: financed emissions and climate risk, claim: "The 2026 report says a climate risk plan is under way (page 5).", url: "https://northwind.example.com/report", as_of: 2026-06-30, seen_on: 2026-12-01}
+    - {kind: scale, service: large, claim: "Revenue of AED 900 million.", url: "https://northwind.example.com/report", as_of: 2026-06-30, seen_on: 2026-12-01}
+    # trigger: something dated that creates the need. intent: they are looking to buy (a tender, a hire). `due` is optional; on a stated_need it is
+    # when their plan ends.
+    - {kind: trigger, claim: "The board has promised the plan by its March meeting.", due: 2099-03-31, url: "https://northwind.example.com/report", as_of: 2026-06-30, seen_on: 2026-12-01}
+    # Also: assurer, incumbent (someone already does this work), context (for you only), unverified (still to check).
+    - {kind: unverified, claim: "Whether an adviser is already on it.", url: "https://northwind.example.com/report", as_of: 2026-06-30, seen_on: 2026-12-01}
+  buyers:
+    - {first_name: Sam, last_name: Rivers, title: Head of Sustainability, url: "https://northwind.example.com/team", as_of: 2026-12-01, seen_on: 2026-12-01}

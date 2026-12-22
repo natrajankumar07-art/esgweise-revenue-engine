@@ -1,0 +1,52 @@
+# ESGweise workspace. Sender identity and offer wording still need the founder's approval.
+persona: !start-this-workspace-with-rev
+  name: "Kumar"
+  company: "Trainingweise"
+  role: "Consultant coordinating introductions for ESGweise, its sister practice in Dubai"
+  email: ""                       # not decided: dedicated outreach domain or esgweise.com
+  linkedin: ""
+  tone: "plain, courteous, specific"
+product:
+  name: "ESGweise"
+  description: "Dubai ESG advisory practice. Helps banks and listed companies in the GCC prepare sustainability and climate reporting, greenhouse gas inventories and assurance readiness. Not a certification body and not a CBAM verifier."
+  pricing: "Never state or hint at a price. The founder sets scope and fee."
+  key_benefits:
+    - "Reporting prepared against the standard that applies to the company"
+    - "Greenhouse gas inventory with an audit trail"
+    - "Readiness work before an external assurer arrives"
+  objection_responses:
+    "we already have an adviser": "Understood. I won't press. If the scope changes later, a reply here reaches me."
+    "how much does it cost": "The founder sets scope and fee after a short call. I can ask about availability."
+  offer:
+    primary: "Sustainability reporting and assurance readiness, scoped by the founder"
+    entry: "the help named under 'Offer to make in this email' in the research notes, as a question they can answer yes or no"
+    goal: "get_reply"
+    booking_method: "ask_preference"   # times are confirmed only after the founder accepts
+    meeting_duration: "30 minutes"
+    meeting_owner: "the ESGweise founder"
+icp:
+  industries: ["Listed company", "Bank or insurer", "Large unlisted industrial"]
+  company_size: "large enough to publish a sustainability report"
+  titles: ["Head of Sustainability", "Head of ESG", "Investor Relations", "CFO", "Chief Financial Officer", "Chief Risk Officer", "Financial Controller", "Company Secretary"]
+  geography: ["United Arab Emirates", "Qatar", "Kuwait", "Oman", "Bahrain", "Saudi Arabia", "India"]
+  hiring_signals: ["Sustainability Manager", "ESG Manager", "Sustainability Reporting"]
+channels:
+  email:
+    enabled: true
+    provider: "smtp"              # native provider, so everything waits in the Outbox. No credentials are set.
+    require_approval: true
+    max_daily_sends: 10
+    send_to_risky: false
+    min_write_score: 1            # the Writer only writes for accounts Kumar approved (others score 0)
+  linkedin:
+    enabled: false
+usage:
+  max_daily_claude_percent: 40
+  quiet_hours: {start: "19:00", end: "08:00", timezone: "Asia/Dubai"}
+writer:
+  site_facts: false               # website-widget findings don't matter to these buyers
+  require_tip: true               # no evidence, no email
+compliance:
+  postal_address: ""
+  opt_out_line: "If you'd rather not hear from me, just say so and I won't write again."
+  do_not_contact: []

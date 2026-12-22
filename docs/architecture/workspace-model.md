@@ -12,7 +12,7 @@ Each workspace has a stable slug:
 |---|---|---|
 | `esgweise` | GCC, India | ESG strategy/reporting, carbon management, sustainability advisory, assurance readiness, ISO management systems |
 | `riskweise` | GCC | IFRS 9, ICAAP, stress testing, model validation, internal audit/controls, AML/regulatory advisory, IFRS 18 |
-| `corporate-training` | GCC, India (validate) | In-house corporate training, professional development, specialist business/regulatory training |
+| `training` | GCC, India (validate) | In-house corporate training, professional development, specialist business/regulatory training |
 
 ## Separation requirements
 
@@ -20,7 +20,7 @@ The following belong to an individual workspace: ICPs, personas, excluded segmen
 
 Shared services may include discovery adapters, website profiling, identity/email verification, deduplication primitives, orchestration, audit logging and analytics code. Sharing code does not mean sharing prospect data.
 
-Every persisted commercial entity must be scoped by `workspace_id`. Enforce the scope in repository/service methods and database constraints; do not rely only on UI filters. Cross-workspace queries must be explicitly privileged and audited. A company appearing in two workspaces must have separate workspace-account associations and workspace-specific engagement histories.
+Each workspace has its own database files and its own process, so a query cannot reach another workspace. Every account also carries its workspace's slug, and a database or settings file from another workspace is refused. Cross-workspace queries must be explicitly privileged and audited. A company appearing in two workspaces must have separate workspace-account associations and workspace-specific engagement histories.
 
 ## Required acceptance tests
 
@@ -33,4 +33,4 @@ Every persisted commercial entity must be scoped by `workspace_id`. Enforce the 
 
 ## Implementation status
 
-This document is a target contract, not evidence that the enforcement is implemented. The code and tests must establish each acceptance criterion before a capability is marked complete.
+Implemented in `engine/`. The tests are listed in [ROADMAP.md](../../ROADMAP.md). The one thing workspaces read from each other: whether an address opted out, and whether a sister business wrote to that company in the last 90 days.

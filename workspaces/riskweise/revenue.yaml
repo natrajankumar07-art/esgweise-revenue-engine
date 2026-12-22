@@ -1,0 +1,123 @@
+# Riskweise: who to target, how accounts are ranked, and the gates.
+# No approved offers and no mailbox, so nothing can be sent. Source: reviewed Riskweise playbook, sections 1 to 4 and 8.
+slug: riskweise          # must match this folder's name, so settings copied from another workspace are refused
+workspace: Riskweise
+owner: Kumar Natrajan
+currency: AED
+
+segments:
+  Finance company or lending fintech: {fit: 1.0}
+  Small or mid-sized bank:            {fit: 1.0}
+  Large bank:                         {fit: 0.5}
+  Insurer:                            {fit: 0.3}
+
+# cold_contact: open | hold | blocked. Only 'open' lets a cold email leave. Change it on local legal advice only.
+countries:
+  AE: {name: United Arab Emirates, priority: 1.0, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  BH: {name: Bahrain, priority: 0.8, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  SA: {name: Saudi Arabia, priority: 0.4, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  KW: {name: Kuwait, priority: 0.3, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  QA: {name: Qatar, priority: 0.3, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  OM: {name: Oman, priority: 0.3, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+
+roles:
+  champion: [head of credit risk, head of model risk, head of model validation, head of icaap, head of stress testing, ifrs 9 manager, head of compliance, mlro]
+  economic_buyer: [chief risk officer, cro, chief financial officer, cfo, chief executive officer, ceo, general manager]
+  evaluator: [model validator, quantitative analyst, financial controller, head of internal audit, chief internal auditor]
+  governance: [board risk committee, audit committee, board secretary, company secretary]
+  user: [risk analyst]
+  blocker: [procurement, vendor risk]
+
+required_roles: [champion, economic_buyer]
+
+# fit is lower where the firm shows no reference work. Every 'consideration' offer is a PROPOSAL until the founder approves it.
+services:
+  IFRS 9:
+    fit: 1.0
+    url: https://www.riskweise.com/
+    problem: "The expected credit loss model has to stand up to the auditor and the supervisor, with a small team."
+    outcome: "a list of the staging and coverage questions their own published figures raise"
+    educational: "the free ECL calculator on the Riskweise site"
+    consideration: "a short written read of their published staging and coverage figures"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+  ICAAP:
+    fit: 1.0
+    url: https://www.riskweise.com/
+    problem: "The yearly capital assessment is due and the workings are hard to defend."
+    outcome: "a list of the points a supervisor is likely to press on first"
+    educational: "the regulatory clock and liquidity tools on the Riskweise site"
+    consideration: "a walk through the ICAAP tool on made-up data"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+  Stress testing:
+    fit: 1.0
+    url: https://www.riskweise.com/
+    problem: "Scenarios have to be run and explained without buying a large system."
+    outcome: "a view of whether an editable model would do the job"
+    educational: "the live stress demo on a made-up balance sheet"
+    consideration: "a walk through the stress demo with their questions"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+  Model validation:
+    fit: 1.0
+    url: https://www.riskweise.com/
+    problem: "Models need a check by someone who did not build them."
+    outcome: "a list of what an independent validation would cover for their models"
+    educational: "the articles on model risk on the Riskweise site"
+    consideration: "a short outline of a validation plan. Never for a model Riskweise built"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+  Internal audit:
+    fit: 0.8
+    url: https://www.riskweise.com/
+    problem: "A small firm has no full-time internal audit team."
+    outcome: "a first-year audit plan outline by risk"
+    educational: "the governance articles on the Riskweise site"
+    consideration: "a one-page outline of an outsourced audit plan. Never over work Riskweise did"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+  AML and regulatory advisory:
+    fit: 0.5
+    url: https://www.riskweise.com/
+    problem: "The rules changed and the controls have to be shown to work."
+    outcome: "a list of the controls to test first"
+    educational: "the AML articles on the Riskweise site"
+    consideration: "a short question list for an AML controls review. No reference work is known, so say so if asked"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+  IFRS 18:
+    fit: 0.6
+    url: https://www.riskweise.com/
+    problem: "The income statement has to be laid out again from 2027."
+    outcome: "a view of which lines move and which decisions finance has to take"
+    educational: "the free IFRS 18 classifier on the Riskweise site"
+    consideration: "a one-page note on how their published income statement would be laid out"
+    commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
+    founder_approved: false
+
+weights: {segment: 20, country: 15, need: 45, scale: 20}
+observed_gap: 0.4
+secondary_source: 0.5
+primary_sources: [dfm.ae, adx.ae, centralbank.ae, cbb.gov.bh, sama.gov.sa, bahrainbourse.com]
+scale: {large: 1.0, mid: 0.9, small: 0.6}   # smaller firms are core here, unlike ESGweise
+tiers: {A: {total: 75, need: 0.8}, B: {total: 50, need: 0.4}}
+incumbent_penalty: 15
+evidence_max_age_days: 400
+buyer_max_age_days: 180
+sister_contact_gap_days: 90
+
+qualification:
+  - Regulated lender or bank in a country the founder will serve
+  - Committee role of the person who replied
+  - Need in their own words, and the listed service it maps to
+  - Dated driver (regulator deadline, audit cycle, new licence, board date)
+  - Independence is clear (Riskweise did not build what it would validate or audit)
+  - They said they would take a call, subject to the founder
+
+# Shown in ./rev all report until answered. Delete a line once it is. Questions that name a real
+# person or company go in private.yaml beside this file, which Git ignores.
+# who: you, founder or adviser. first: a short name, only if no account may move before it is answered.
+open_questions:
+  - {who: founder, first: past work for these firms, ask: "Has Riskweise worked for any firm on this list? It can't validate a model it built."}
+  - {who: founder, ask: "Who do you know at any of these firms who could introduce us?"}

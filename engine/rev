@@ -1,0 +1,37 @@
+#!/bin/bash
+# rev <workspace> <command> [...]   Runs Sellbird for ONE workspace with the revenue add-on loaded.
+# Own commands: todo approve reject approver candidates load rank intel target draft post intro later qualify brief founder meeting deal report log init
+#   rev all report [--save]   One report across every workspace.
+#   rev all pilot             The whole workflow in every workspace, on invented companies in a temporary copy.
+# Anything else goes to Sellbird unchanged, e.g.  rev esgweise outbox
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SB="${SELLBIRD_REPO:-$HOME/sellbird}"
+WS="${1:-}"; CMD="${2:-}"
+[[ "$WS" =~ ^[a-z][a-z0-9-]*$ && -n "$CMD" ]] || { sed -n 2,6p "$0"; exit 2; }
+shift 2
+if [ "$WS $CMD" = "all pilot" ]; then
+  exec "$SB/.venv/bin/python" "$HERE/revenue_engine/pilot.py" "$HERE" "$HERE/../workspaces" "$SB"
+fi
+if [ "$WS" = all ]; then
+  exec "$SB/.venv/bin/python" "$HERE/revenue_engine/overview.py" "$HERE/rev" "${REV_WORKSPACES:-$HERE/../workspaces}" "$CMD" "$@"
+fi
+export SELLBIRD_HOME="${REV_WORKSPACES:-$HERE/../workspaces}/$WS"
+[ -f "$SELLBIRD_HOME/revenue.yaml" ] || { echo "No workspace '$WS' ($SELLBIRD_HOME/revenue.yaml is missing)."; exit 2; }
+SELLBIRD_HOME="$(cd "$SELLBIRD_HOME" && pwd)"
+export PYTHONPATH="$HERE"
+cd "$SELLBIRD_HOME"
+case "$CMD $*" in
+  connect*|autostart*|install*|setup*|train*)
+    echo "Not available inside a workspace: '$CMD' would start Sellbird later without this workspace's gates, or replace its settings."; exit 2 ;;
+  "outbox "*--app*)
+    echo "Approve emails with:  ./rev $WS approve   (it asks for your passphrase)"; exit 1 ;;
+  "sending resume"*|"social approve"*|"social on"*)
+    # Kumar's decisions: typed at a terminal, never by a script or an agent.
+    [ -t 0 ] && [ -t 1 ] || { echo "This is your decision: run it yourself in a terminal."; exit 1; } ;;
+esac
+case "$CMD" in
+  todo|approve|reject|approver|candidates|post|later|intro|init|load|rank|intel|target|draft|qualify|founder|meeting|deal|report|summary|brief|log)
+    exec "$SB/.venv/bin/sellbird" revenue "$CMD" "$@" ;;
+  *) exec "$SB/.venv/bin/sellbird" "$CMD" "$@" ;;
+esac

@@ -1,0 +1,103 @@
+# ESGweise: who to target, how accounts are ranked, and the gates. Edit freely.
+slug: esgweise          # must match this folder's name, so settings copied from another workspace are refused
+workspace: ESGweise
+owner: Kumar Natrajan
+currency: AED          # deal values are typed in whole units of this
+
+# fit: 0 to 1. From the reviewed ESGweise playbook, section 1. CBAM producers are left out while that work is on hold.
+segments:
+  Listed company:               {fit: 1.0}
+  Bank or insurer:              {fit: 1.0}
+  Large unlisted industrial:    {fit: 0.6}
+  Family holding or real estate: {fit: 0.3}
+
+# priority: 0 to 1, from playbook section 2 (a dated obligation and local proof, not market size).
+# cold_contact: open | hold | blocked. Only 'open' lets a cold email leave. Change it on local legal advice only.
+countries:
+  QA: {name: Qatar,        priority: 1.0, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  AE: {name: United Arab Emirates, priority: 0.9, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  KW: {name: Kuwait,       priority: 0.7, cold_contact: hold,    why: "consent rule unresolved, needs local legal advice"}
+  OM: {name: Oman,         priority: 0.5, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  BH: {name: Bahrain,      priority: 0.4, cold_contact: hold,    why: "consent rule unresolved, needs local legal advice"}
+  SA: {name: Saudi Arabia, priority: 0.3, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  IN: {name: India,        priority: 0.2, cold_contact: hold,    why: "consent rule not researched, market not validated"}
+
+# Job-title phrases for each buying-committee role (playbook section 4). The longest match wins.
+roles:
+  champion: [head of sustainability, director of sustainability, sustainability director, sustainability manager, chief sustainability officer, head of esg, esg director, esg manager, investor relations, qhse director]
+  economic_buyer: [chief financial officer, cfo, chief executive officer, ceo, managing director]
+  evaluator: [quality manager, qhse manager, financial controller, head of risk, chief risk officer, cro, chief internal auditor, head of internal audit, environment manager]
+  governance: [board secretary, company secretary, audit committee, sustainability committee]
+  user: [sustainability analyst, energy engineer]
+  blocker: [procurement, legal counsel]
+required_roles: [champion, economic_buyer, evaluator]
+
+# What ESGweise can sell, matched to a need the account shows. One ladder per service.
+# url: where ESGweise says it does this. fit: 0 to 1. founder_approved: false stops every email making that offer.
+# Every 'consideration' offer is a PROPOSAL: the founder decides whether to give it, who does it, and how many.
+services:
+  financed emissions and climate risk:
+    fit: 1.0
+    url: https://www.esgweise.com/services/
+    problem: "A bank has started financed emissions and climate risk work and has to turn it into something its risk committee can rely on."
+    outcome: "a short list of which loan books to measure first, where the data is weak, and what to settle before the numbers reach the risk committee"
+    educational: "ESGweise's published page on what each GCC regulator asks for, including the central bank climate risk rule"
+    consideration: "a short written review of their published climate and financed emissions plan"
+    commercial: "Scoped advisory work on financed emissions, climate risk or scenario analysis. Founder sets scope and fee."
+    founder_approved: false
+  greenhouse gas inventory and evidence file:
+    fit: 1.0
+    if_already_assured: 0.3
+    url: https://www.esgweise.com/services/assurance/
+    problem: "The emissions method changed, so this year can't be compared with last year, and somebody will ask why."
+    outcome: "a list of what to restate, what to document, and what an outside checker would ask for first"
+    educational: "ESGweise's free Scope 1 and 2 carbon footprint calculator"
+    consideration: "a short written evidence-gap review of their published emissions figures"
+    commercial: "Scoped inventory or assurance readiness work. Founder sets scope and fee. ESGweise can't then assure the same figures."
+    founder_approved: false
+  sustainability reporting readiness:
+    fit: 0.9
+    if_already_assured: 0.3
+    url: https://www.esgweise.com/services/
+    problem: "The next report has to answer more questions than the last one, with the same small team."
+    outcome: "a ranked list of the sections to fix first and the data each one needs"
+    educational: "ESGweise's published page on what each GCC regulator asks for on sustainability reporting"
+    consideration: "a short written readiness review of their last published report"
+    commercial: "Scoped reporting support. Founder sets scope and fee."
+    founder_approved: false
+  ISO management systems readiness:
+    fit: 0.5                     # sold on the site, but to a different buyer (quality and safety managers). Order against ESG work: founder's call
+    if_already_assured: 1.0
+    url: https://www.esgweise.com/services/
+    problem: "A management system has to be ready before the outside certification audit."
+    outcome: "a list of what to close before the certification body arrives"
+    educational: "ESGweise's free ISO internal-audit checklists"
+    consideration: "a short written readiness checklist for one standard. ESGweise is not a certification body"
+    commercial: "Scoped readiness work. Founder sets scope and fee."
+    founder_approved: false
+
+# Fit: how well the account matches what we can sell. It is not buying intent, which is shown separately.
+weights: {segment: 20, country: 15, need: 45, scale: 20}   # adds up to 100. Judgement, to be corrected by real replies.
+observed_gap: 0.4              # a gap we inferred counts for less than work the company says it is doing (1.0)
+secondary_source: 0.5          # a claim from anyone but the company, a regulator or an exchange counts half
+primary_sources: [dfm.ae, adx.ae, qe.com.qa, boursakuwait.com.kw, centralbank.ae, uaecma.gov.ae]   # a target's own file host goes in private.yaml
+scale: {large: 1.0, mid: 0.7, small: 0.3}    # yearly income: large from AED 500m, mid from AED 100m. The founder's fee floor is unknown.
+tiers: {A: {total: 75, need: 0.8}, B: {total: 50, need: 0.4}}          # below B is C. "?" means no verified need yet
+incumbent_penalty: 15          # an adviser already does this same work
+evidence_max_age_days: 400     # one reporting year, counted from the date the source speaks for
+buyer_max_age_days: 180        # an older job title must be checked again before any email
+sister_contact_gap_days: 90    # don't approach a company another of our workspaces just wrote to
+
+# Kumar answers each of these in words before a lead counts as qualified (playbook section 11).
+qualification:
+  - Fits a Tier A or B profile in a country the founder will serve
+  - Committee role of the person who replied
+  - Need in their own words, and the listed service it maps to
+  - Dated driver (reporting period, customer request, financing, board date)
+  - They said they would take a call, subject to the founder
+
+# Shown in ./rev all report until answered. Delete a line once it is. Questions that name a real
+# person or company go in private.yaml beside this file, which Git ignores.
+# who: you, founder or adviser. first: a short name, only if no account may move before it is answered.
+open_questions:
+  - {who: founder, ask: "Who do you know at any of these firms who could introduce us?"}

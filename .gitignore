@@ -34,3 +34,16 @@ build/
 .DS_Store
 .idea/
 .vscode/
+
+# Workspaces: only settings and our own two skill files are shared.
+# Research, drafts and private.yaml name real people and companies.
+workspaces/*/*
+!workspaces/*/revenue.yaml
+!workspaces/*/sellbird.yaml
+!workspaces/*/skills/
+workspaces/*/skills/*
+!workspaces/*/skills/product_knowledge.md
+!workspaces/*/skills/social_buyer_question.md
+/reports/
+/phase-2/
+linkedin-memory/
