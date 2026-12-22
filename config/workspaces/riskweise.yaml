@@ -1,0 +1,24 @@
+slug: riskweise
+name: Riskweise
+markets: [GCC]
+services:
+  - IFRS 9
+  - ICAAP
+  - Stress testing
+  - Model validation
+  - Internal audit and controls
+  - AML and regulatory advisory
+  - IFRS 18
+icp:
+  industries: []
+  company_sizes: []
+  required_signals: []
+  disqualifiers: []
+personas: []
+offers: []
+channels:
+  email: true
+  linkedin: true
+  instagram: false
+  events: false
+  paid_media: false
