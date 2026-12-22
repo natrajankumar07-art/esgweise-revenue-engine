@@ -11,7 +11,7 @@ WS="${1:-}"; CMD="${2:-}"
 [[ "$WS" =~ ^[a-z][a-z0-9-]*$ && -n "$CMD" ]] || { sed -n 2,6p "$0"; exit 2; }
 shift 2
 if [ "$WS $CMD" = "all pilot" ]; then
-  exec "$SB/.venv/bin/python" "$HERE/revenue_engine/pilot.py" "$HERE" "$HERE/../workspaces" "$SB"
+  exec "$SB/.venv/bin/python" "$HERE/revenue_engine/pilot.py" "$HERE" "${REV_WORKSPACES:-$HERE/../workspaces}" "$SB"
 fi
 if [ "$WS" = all ]; then
   exec "$SB/.venv/bin/python" "$HERE/revenue_engine/overview.py" "$HERE/rev" "${REV_WORKSPACES:-$HERE/../workspaces}" "$CMD" "$@"
