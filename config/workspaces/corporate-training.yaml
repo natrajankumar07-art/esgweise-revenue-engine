@@ -1,0 +1,22 @@
+slug: corporate-training
+name: Corporate Training
+markets: [GCC, India]
+market_validation_required: true
+services:
+  - In-house corporate training
+  - Professional development
+  - Specialist business and regulatory training
+  - Tailored organisational programmes
+icp:
+  industries: []
+  company_sizes: []
+  required_signals: []
+  disqualifiers: []
+personas: []
+offers: []
+channels:
+  email: true
+  linkedin: true
+  instagram: true
+  events: true
+  paid_media: false
