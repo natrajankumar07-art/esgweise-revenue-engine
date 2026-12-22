@@ -189,6 +189,8 @@ async def run(args) -> None:
         print("  Saved. This does not send anything.")
     elif args.do == "draft":
         p = await _pick_person(book, state, args.person)
+        if p.status == "opted_out" or book.opted_out(book.domain({"company_id": p.company_id}), p.email, p.first_name, p.last_name):
+            raise Refused("this person opted out")
         from sellbird.agents.writer import Writer, _names, load_email_rules
         from sellbird.brain import Brain
         from sellbird.config import load_config

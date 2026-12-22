@@ -16,7 +16,7 @@ Target accounts, buyers, drafts and founder answers are private and stay on Kuma
 | 6. Pipeline and revenue | Built and tested on invented data only |
 
 ## Completed and tested
-Run with the commands in `engine/README.md`. 50 tests pass on Sellbird 0.5.0 (commit b9787e4).
+Run with the commands in `engine/README.md`. 54 tests pass on Sellbird 0.5.0 (commit b9787e4).
 
 | Item | Evidence |
 |---|---|
@@ -24,7 +24,10 @@ Run with the commands in `engine/README.md`. 50 tests pass on Sellbird 0.5.0 (co
 | Settings or a database from another workspace are refused; every account carries its workspace | `test_settings_or_a_database_from_another_workspace_are_refused` |
 | Own segments, services, offers and countries. GCC for all, India for ESGweise and Corporate Training only | `test_the_three_configurations_share_no_service_offer_or_segment_by_accident` |
 | Accounts need sourced, dated evidence. Missing or old evidence earns nothing | `test_what_is_missing_old_or_unverified_earns_nothing` |
-| `intel`: call, order, timing, buyers, route, proof level, what isn't known, campaign inputs | `test_intel.py`, 14 tests; 15 safeguards broken on purpose, all noticed |
+| `intel`: call, order, timing, buyers, route, proof level, what isn't known, campaign inputs | `test_intel.py`, 18 tests; 21 safeguards broken on purpose, all noticed |
+| Opt-outs in any workspace remove the person or company from `intel`, introductions and drafts | `test_an_opt_out_in_any_workspace_removes_the_person_or_the_company` |
+| A training plan with no end date, or ending within 30 days, is never qualified | `test_a_training_plan_without_an_end_date_is_never_qualified` |
+| The same company under a second website is refused; keys in settings are refused | `test_the_same_company_under_a_second_website_is_refused`, `test_secrets_in_settings_are_refused_and_private_questions_stay_beside_them` |
 | Only Kumar's signature on the exact email lets it send | `test_only_a_signed_approval_of_this_exact_email_sends` |
 | Introductions, qualification, founder's answer, meeting, proposal, won, report | `./rev all pilot`: 14 stages in each workspace, invented companies, network off |
 

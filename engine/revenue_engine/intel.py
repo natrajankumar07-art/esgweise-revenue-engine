@@ -9,7 +9,7 @@ from datetime import date
 
 from revenue_engine.core import _age, passed
 
-CALLS = ("qualified", "research first", "weak fit", "no evidenced need", "rejected")
+CALLS = ("qualified", "research first", "weak fit", "no evidenced need", "rejected", "do not contact")
 NONE = "no evidence available"
 
 
@@ -48,7 +48,9 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
            "source_url": e["source_url"], "as_of": e.get("as_of") or "", "seen_on": e["seen_on"], "due": e.get("due") or "", "passed": passed(e)}
           for e in book.rows("SELECT * FROM evidence WHERE company_id=? ORDER BY id", (cid,))]
     listed = {b["prospect_id"]: b for b in book.rows("SELECT * FROM buyers WHERE company_id=?", (cid,))}
-    people = [p for p in await state.get_contacts_for_company(cid) if p.id in listed and p.status != "opted_out"]
+    people = [p for p in await state.get_contacts_for_company(cid) if p.id in listed and p.status != "opted_out"
+              and not book.opted_out(domain, p.email, p.first_name, p.last_name)]
+    closed = book.opted_out(domain)
     buyers = [{"name": p.full_name(), "title": p.title, "role": listed[p.id]["role"], "current": book.current(listed[p.id]),
                "source_url": listed[p.id]["source_url"], "as_of": listed[p.id].get("as_of") or ""} for p in people]
     want = s.get("required_roles", ["champion", "economic_buyer", "evaluator"])
@@ -60,8 +62,11 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
     order, timing = _timing(ev)
     steps = [(i["decision"], i["detail"]["via"], p.full_name()) for p in people if (i := book.decision(p.id, "intro"))]
     route = next((x for want_ in ("introduced", "agreed", "asked", "to_ask") for x in steps if x[0] == want_), None)
+    # A plan that may be over is not a current need. Training plans run for a year at most.
+    undated = top is not None and top["kind"] == "stated_need" and not top["due"] and s.get("plans_need_end_date", False)
     checks = {
         "need": {"status": "unknown", "note": NONE} if top is None else
+                {"status": "partly", "note": f"plan has no end date, so it may be over, {top['service']}: {top['claim']}"} if undated else
                 {"status": "met" if top["kind"] == "stated_need" and top["proof"] == "verified" else "partly", "note": f"{top['proof']}, {top['service']}: {top['claim']}"},
         "fit": {"status": {"A": "met", "B": "met", "C": "not met"}.get(r["tier"], "unknown"), "note": f"{r['total']}/100, tier {r['tier']}"},
         "buyer": {"status": "met" if sure else "partly" if have else "unknown",
@@ -71,7 +76,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
                  {"status": "not met", "note": "introductions tried: " + ", ".join(f"{via}, {d.replace('_', ' ')}" for d, via, _ in steps)} if route is None else
                  {"status": "met" if route[0] == "introduced" else "partly", "note": f"{route[2]} via {route[1]}: {route[0].replace('_', ' ')}"},
     }
-    call = ("rejected" if r["target"] == "rejected" else "no evidenced need" if top is None else "weak fit" if r["tier"] == "C"
+    call = ("do not contact" if closed else "rejected" if r["target"] == "rejected" else "no evidenced need" if top is None else "weak fit" if r["tier"] == "C"
             else "qualified" if checks["need"]["status"] == "met" and sure and not any(e["kind"] == "incumbent" for e in ev) else "research first")
     rec = {
         "workspace": s["slug"], "made_on": date.today().isoformat(),
@@ -84,7 +89,9 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
         "answer_first": [f"{q['who']}: {q['ask']}" for q in s.get("open_questions") or [] if q.get("first")],
         "already_there": [e["claim"] for e in ev if e["kind"] in ("incumbent", "assurer")],
         "evidence": ev,
-        "not_known": [f"{k}: {c['note']}" for k, c in checks.items() if c["status"] == "unknown"]
+        "not_known": ([f"do not contact: {closed} was told not to write to this company"] if closed else [])
+                     + (["when the plan ends"] if undated else [])
+                     + [f"{k}: {c['note']}" for k, c in checks.items() if c["status"] == "unknown"]
                      + ([] if any(e["kind"] == "intent" for e in ev) else [f"buying intent: {NONE}"])
                      + [e["claim"] for e in ev if e["proof"] == "unverified"],
         "campaign": {"service": NONE} if top is None else {
@@ -92,8 +99,8 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
             "free_help": offer["educational"], "offer": offer["consideration"], "founder_approved_offer": bool(offer.get("founder_approved")),
             # The only claims a message may state as fact. Inferred ones are questions to ask, not facts to tell.
             "may_state": [{"claim": e["claim"], "source_url": e["source_url"]} for e in ev
-                          if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"]],
-            "ask_do_not_state": [e["claim"] for e in ev if e["proof"] == "inferred"],
+                          if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"] and not (undated and e["kind"] == "stated_need")],
+            "ask_do_not_state": [e["claim"] for e in ev if e["proof"] == "inferred" or (undated and e is top)],
             "write_to": [f"{b['name']}, {b['title']} ({b['role'].replace('_', ' ')})" for b in buyers if b["current"]] or NONE,
             "cold_email": r["cold_contact"], "why_blocked": book.cold_verdict(cid, next((p.id for p in people if book.current(listed[p.id])), "")) or "each person is checked again before sending",
         },

@@ -107,6 +107,13 @@ def test_secrets_in_settings_are_refused_and_private_questions_stay_beside_them(
     with pytest.raises(Refused, match="may hold only"):
         Book(home)
     (home / "private.yaml").unlink()
+    for name in ("sellbird.yaml", "revenue.yaml"):               # a real key under an innocent name
+        good = (home / name).read_text(); key = "ghp_" + "a1B2" * 9
+        (home / name).write_text(f"{good}\nnote: {key}\n")
+        with pytest.raises(Refused, match="seems to hold a key") as e:
+            Book(home)
+        assert key not in str(e.value)
+        (home / name).write_text(good)
     for line in ("smtp_password: x", "extra: {deep: [{api_key: x}]}"):
         (home / "revenue.yaml").write_text(f"{text}\n{line}\n")
         with pytest.raises(Refused, match="must not hold secrets"):
@@ -177,6 +184,57 @@ def test_a_plan_about_to_end_or_already_served_is_not_qualified(env):
     asyncio.run(book.load(state, [plan("ending", 8), plan("open", 90), firm("served", ev("incumbent", "Has its own team.", "served.example.com"))]))
     got = {r["account"]["name"].split()[0]: r["call"] for r in build(book, state)}
     assert got == {"Open": "qualified", "Served": "research first", "Ending": "no evidenced need"}
+
+
+def test_a_training_plan_without_an_end_date_is_never_qualified(three):
+    _, spaces = three
+    book, state = spaces["training"]
+    s = book.settings
+    def plan(n, days=None):
+        d = f"{n}.example.com"; a = firm(n); a["segment"] = next(iter(s["segments"]))
+        a["evidence"][0]["service"] = next(iter(s["services"]))
+        a["buyers"][1]["title"] = s["roles"]["economic_buyer"][0]
+        a["buyers"] = a["buyers"][1:]
+        if days is not None:
+            a["evidence"][0]["due"] = str(date.today() + timedelta(days=days))
+        return a
+    asyncio.run(book.load(state, [plan("undated"), plan("over", -30), plan("ending", 29), plan("running", 30), plan("long", 200)]))
+    by = {r["account"]["name"].split()[0]: r for r in build(book, state)}
+    assert {n: by[n]["call"] for n in ("Undated", "Over", "Ending", "Running", "Long")} == {
+        "Undated": "research first", "Over": "no evidenced need", "Ending": "no evidenced need", "Running": "qualified", "Long": "qualified"}
+    u = by["Undated"]
+    assert "when the plan ends" in u["not_known"] and u["campaign"]["may_state"] == [] and u["campaign"]["ask_do_not_state"] == ["undated need"]
+    assert "renew" not in json.dumps(by).lower()                 # an ended plan is never read as a renewal due
+
+
+@pytest.mark.parametrize("where", ["esgweise", "riskweise"])
+def test_an_opt_out_in_any_workspace_removes_the_person_or_the_company(three, where):
+    root, spaces = three
+    book, state = spaces["esgweise"]
+    def listed():
+        r = next(r for r in build(book, state) if r["account"]["name"] == "Shared Example")
+        return r["call"], r["buyers"], r["campaign"].get("write_to")
+    assert listed()[0] == "qualified"
+    p = next(p for p in asyncio.run(state.get_contacts_for_company(next(a["company_id"] for a in book.rank() if a["name"] == "Shared Example"))))
+    with sqlite3.connect(root / where / "data" / "sellbird.db") as c:
+        c.execute("UPDATE prospects SET first_name=?, last_name=?, status='opted_out' WHERE company_id IN (SELECT id FROM companies WHERE domain='shared.example.com')", (p.first_name, p.last_name))
+    assert listed() == ("research first", intel.NONE, intel.NONE)
+    with pytest.raises(Refused, match="opted out"):
+        asyncio.run(book.intro(state, p.id, "to_ask", "A Friend", "", "", BY))
+    with sqlite3.connect(root / where / "data" / "sellbird.db") as c:
+        c.execute("UPDATE prospects SET status='new'")
+        c.execute("INSERT INTO suppressions (id, kind, value) VALUES ('s', 'domain', 'shared.example.com')")
+    assert listed()[0] == "do not contact" and build(book, state)[-1]["account"]["name"] == "Shared Example"
+    assert next(r for r in build(book, state) if r["account"]["name"] == "Only esgweise")["call"] == "qualified"
+
+
+def test_the_same_company_under_a_second_website_is_refused(env):
+    _, book, state = env
+    asyncio.run(book.load(state, [account()]))
+    with pytest.raises(Refused, match="ranked twice"):
+        asyncio.run(book.load(state, [account("NORTHWIND EXAMPLE", "northwind-group.example.com")]))
+    asyncio.run(book.load(state, [account()]))                   # loading it again is fine
+    assert len(book.rank()) == 1
 
 
 def test_a_question_that_blocks_the_whole_workspace_is_shown_first(three):

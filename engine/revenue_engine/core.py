@@ -8,6 +8,7 @@ changes Sellbird's tables' shape.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -64,6 +65,8 @@ def _keys(x):
             yield from _keys(v)
 
 
+# Well-known key formats, wherever they are written. The value is never printed.
+SECRET_SHAPES = re.compile(r"gh[opsu]_[A-Za-z0-9]{20}|github_pat_|sk-[A-Za-z0-9_-]{20}|AKIA[A-Z0-9]{16}|AIza[\w-]{30}|xox[abpr]-|-----BEGIN [A-Z ]*PRIVATE KEY")
 SECRET_WORDS = ("password", "passphrase", "secret", "credential", "token", "api_key", "apikey", "cookie")
 
 
@@ -76,6 +79,9 @@ def load_settings(home) -> dict:
         raise Refused(f"revenue.yaml belongs to workspace '{s['slug']}', but this is '{home.name}'. Settings are never shared between workspaces")
     if bad := [k for k in _keys(s) if any(w in k for w in SECRET_WORDS)]:
         raise Refused(f"revenue.yaml must not hold secrets ({bad[0]}): keys go in this workspace's .env")
+    for name in ("revenue.yaml", "private.yaml", "sellbird.yaml"):
+        if (home / name).is_file() and SECRET_SHAPES.search((home / name).read_text()):
+            raise Refused(f"{name} seems to hold a key. Keys go in this workspace's .env")
     private = home / "private.yaml"
     if private.is_file():
         more = yaml.safe_load(private.read_text()) or {}
@@ -123,6 +129,12 @@ def _source(url: str, seen_on, what: str) -> tuple[str, str]:
             raise
         raise Refused(f"{what}: needs seen_on as YYYY-MM-DD") from None
     return url, seen
+
+
+def _plain(name: str) -> str:
+    """A company name without its legal ending, to notice the same firm twice."""
+    words = re.sub(r"[^a-z0-9 ]", "", name.lower()).split()
+    return " ".join(w for w in words if w not in ("the", "pjsc", "psc", "pjs", "llc", "ltd", "limited", "plc", "company", "co", "qpsc", "ksc", "bsc", "saog", "wll", "inc"))
 
 
 class Book:
@@ -220,6 +232,11 @@ class Book:
         from sellbird.models.prospect import Prospect
         for a in accounts:            # all or nothing
             self.check(a)
+        seen = {_plain(r["name"]): (r["name"], self.domain(r)) for r in self.rows("SELECT company_id, name FROM accounts")}
+        for a in accounts:
+            name, domain = seen.setdefault(_plain(a["name"]), (a["name"], a["domain"]))
+            if domain and domain.lower().removeprefix("www.") != a["domain"].lower().removeprefix("www."):
+                raise Refused(f"{a['name']} looks like {name}, which is here with the website {domain}. Use one website, so it isn't ranked twice")
         self.upgrade()
         people = 0
         for a in accounts:
@@ -390,6 +407,21 @@ class Book:
             return "this person's job is not confirmed as current; check it and load the account again"
         return ""
 
+    def opted_out(self, domain: str, email: str = "", first: str = "", last: str = "") -> str:
+        """The workspace that was told not to write to this person, or to this
+        whole company when no person is given ('' = none). Reads only."""
+        domain, email = domain.strip().lower(), (email or "").strip().lower()
+        for db_file in sorted(self.home.parent.glob("*/data/sellbird.db")):
+            if not (db_file.parents[1] / "revenue.yaml").is_file():
+                continue
+            with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=20)) as db:
+                if db.execute("SELECT 1 FROM suppressions WHERE lower(value) IN (?, ?)", (domain, email or domain)).fetchone() or (first or email) and db.execute(
+                        "SELECT 1 FROM prospects p LEFT JOIN companies c ON c.id = p.company_id WHERE p.status = 'opted_out' AND "
+                        "((? != '' AND lower(p.email) = ?) OR (lower(c.domain) = ? AND lower(p.first_name) = ? AND lower(p.last_name) = ?))",
+                        (email, email, domain, first.lower(), last.lower())).fetchone():
+                    return db_file.parents[1].name
+        return ""
+
     def elsewhere(self, email: str) -> tuple[str, str]:
         """What the sister workspaces say about this address. The same person
         writes for all of them, so one opt-out counts everywhere, and one
@@ -451,7 +483,8 @@ class Book:
             raise Refused("this person's company is not an account in this workspace")
         if not via:
             raise Refused("say who could introduce us: --via \"Name\"")
-        if rec["suppressed"] or rec["person"]["status"] == "opted_out":
+        who = rec["person"]
+        if rec["suppressed"] or who["status"] == "opted_out" or self.opted_out(self.domain(acc), who["email"], who["first_name"], who["last_name"]):
             raise Refused("this person opted out")
         if status != "to_ask" and acc["target"] != "approved":
             raise Refused(f"{self.settings['owner']} has not approved {acc['name']} as a target")

@@ -711,6 +711,7 @@ def test_the_real_workspaces_are_complete_and_closed(name, tmp_path):
     assert not any(v["founder_approved"] for v in s["services"].values())
     assert all(v.get(k) for v in s["services"].values() for k in ("problem", "outcome", "educational", "consideration", "commercial", "url"))
     assert cfg.channels.email.require_approval and cfg.channels.email.min_write_score == 1
+    assert s.get("plans_need_end_date", False) == (name == "training")
     for role in s["required_roles"]:
         assert book.role_for(s["roles"][role][0]) == role
 
