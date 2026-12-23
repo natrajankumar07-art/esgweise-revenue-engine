@@ -699,6 +699,7 @@ def test_rev_refuses_what_would_skip_the_gates(spaces):
     assert rev(spaces, "nowhere", "rank").returncode == 2
 
 
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="about the repository's settings; the private folder moves on")
 @pytest.mark.parametrize("name", ["esgweise", "riskweise", "training"])
 def test_the_real_workspaces_are_complete_and_closed(name, tmp_path):
     tmp_path = tmp_path / name; tmp_path.mkdir()
@@ -892,6 +893,9 @@ def test_the_whole_workflow_runs_in_every_workspace_across_restarts(tmp_path):
         (tmp_path / n / "skills").mkdir(parents=True)
         for f in ("revenue.yaml", "sellbird.yaml", "skills/product_knowledge.md", "skills/social_buyer_question.md"):
             (tmp_path / n / f).write_text((ROOT / "workspaces" / n / f).read_text())
+        s = yaml.safe_load((tmp_path / n / "revenue.yaml").read_text())          # and with the real one further on
+        s["countries"]["AE"]["cold_contact"] = "open"; next(iter(s["services"].values()))["founder_approved"] = offer_text(next(iter(s["services"].values())))
+        (tmp_path / n / "revenue.yaml").write_text(yaml.safe_dump(s, sort_keys=False))
         (tmp_path / n / "private.yaml").write_text(yaml.safe_dump({"open_questions": [{"who": "founder", "first": "a private matter", "ask": "PRIVATE?"}]}))
     r = subprocess.run([str(ROOT / "engine" / "rev"), "all", "pilot"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(tmp_path)})
     assert r.returncode == 0 and "PILOT PASSED" in r.stdout, r.stdout[-1500:] + r.stderr[-1500:]

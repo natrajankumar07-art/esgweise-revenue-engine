@@ -1,5 +1,7 @@
 """One test for each problem an outside code review found on 23 December 2026."""
 import asyncio
+import os
+import sys
 import sqlite3
 import subprocess
 from datetime import date, timedelta
@@ -395,14 +397,20 @@ def test_a_buyer_parked_for_lack_of_facts_comes_back_with_them(env):
 
 
 def test_setting_up_takes_only_files_sellbird_ships(tmp_path):
-    src = tmp_path / "sellbird"; (src / "skills").mkdir(parents=True)
+    """Through Sellbird's own start-up, which copies files before any command runs."""
+    src, home = tmp_path / "sellbird", tmp_path / "one"; (src / "skills").mkdir(parents=True); home.mkdir()
     for f in ("shipped.md", "competitive_intel.md"):
         (src / "skills" / f).write_text(f)
+    for f in ("revenue.yaml", "sellbird.yaml"):
+        (home / f).write_text(copy_of(f, "one"))
     subprocess.run(["git", "init", "-q", str(src)], check=True); subprocess.run(["git", "-C", str(src), "add", "skills/shipped.md"], check=True)
-    assert plugin.shipped_files(src) == ["skills/shipped.md"] and plugin.shipped_files(tmp_path) is None
-    (src / ".git" / "HEAD").unlink()
-    with pytest.raises(Refused, match="nothing was copied"):
-        plugin.shipped_files(src)
+    def start():
+        code = f"import sys, pathlib, sellbird.home as h; h.bundled_defaults = lambda: pathlib.Path({str(src)!r}); from sellbird import cli; sys.argv = ['sellbird', 'revenue', 'init']; cli.main()"
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=home, env={**os.environ, "SELLBIRD_HOME": str(home), "PYTHONPATH": str(ROOT / "engine")})
+    (src / ".git" / "HEAD").rename(src / "HEAD"); r = start()
+    assert not (home / "skills").exists() and "nothing was copied" in r.stdout + r.stderr or "Could not prepare" in r.stderr
+    (src / "HEAD").rename(src / ".git" / "HEAD"); r = start()
+    assert r.returncode == 0 and [f.name for f in (home / "skills").iterdir()] == ["shipped.md"], r.stderr
 
 
 def test_every_target_country_has_official_sources(three):
@@ -636,3 +644,59 @@ def test_only_deals_that_passed_the_gates_are_revenue(env):
     go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
     go(state.set_deal(sam.id, value=50000)); go(state.set_stage(sam.id, "won", by="agent", reason="x", manual=True))
     assert go(book.summary(state))["results"]["won_value"] == 0 and all(not r["won"] for r in go(book.report(state)).values())
+
+
+# ── fifth review, 23 December 2026 ──
+
+def test_names_with_accents_are_the_same_person(three):
+    _, spaces = three
+    for n in ("esgweise", "riskweise"):
+        book, state = spaces[n]; s = book.settings
+        a = account("Accent Example", "accent.example.com", segment=next(iter(s["segments"])), evidence=[ev("profile", "X.", "accent.example.com")])
+        a["buyers"] = [{**a["buyers"][0], "first_name": "Élodie", "last_name": "Ömer", "email": f"{n}@accent.example.com", "role": "champion"}]
+        go(book.load(state, [a])); go(book.load(state, [a]))          # known as themselves the second time
+        assert len(people(book, state, "Accent Example")) == 1
+    with sqlite3.connect(spaces["riskweise"][1].db_path) as c:
+        c.execute("UPDATE prospects SET status = 'opted_out' WHERE email = 'riskweise@accent.example.com'")
+    assert spaces["esgweise"][0].opted_out("accent.example.com", "esgweise@accent.example.com", "ÉLODIE", "ömer") == "riskweise"
+
+
+def test_people_without_names_are_not_each_other(three):
+    _, spaces = three
+    book, state = spaces["riskweise"]
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("INSERT INTO prospects (id, email, status, company_id) SELECT 'i', 'info@shared.example.com', 'opted_out', id FROM companies WHERE domain = 'shared.example.com'")
+        c.execute("INSERT INTO prospects (id, first_name, last_name, email, status) VALUES ('j', 'Pat', 'Lee', 'pat@nowhere.example.com', 'opted_out')")
+    mine = spaces["esgweise"][0]
+    assert mine.opted_out("shared.example.com", "sales@shared.example.com") == "" and mine.opted_out("", "pat@else.example.com", "Pat", "Lee") == ""
+    assert mine.opted_out("shared.example.com", "INFO@shared.example.com") == "riskweise"
+
+
+def test_the_line_todo_prints_records_the_founders_approval(env):
+    home, book, state = env
+    go(book.load(state, [account()]))
+    line = next(x for x in go(book.todo(state)) if "founder_approved: " in x); line = line[line.index("founder_approved: "):]
+    s = yaml.safe_load((home / "revenue.yaml").read_text()); s["services"][CLIMATE].pop("founder_approved")
+    text = yaml.safe_dump(s, sort_keys=False, allow_unicode=True, width=10**6); head = f"  {CLIMATE}:\n"; assert head in text
+    (home / "revenue.yaml").write_text(text.replace(head, head + "    " + line + "\n"))
+    assert build(Book(home), state)[0]["campaign"]["founder_approved_offer"]
+    (home / "revenue.yaml").write_text(text.replace(head, head + "    founder_approved: a review What it gives them: a list\n"))
+    with pytest.raises(Refused, match="can't be read .line"):
+        Book(home)
+
+
+def test_a_colleague_waits_while_any_introduction_is_open(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state)
+    go(book.intro(state, who["Sam"].id, "asked", "Dana", "", TODAY, BY)); go(book.intro(state, who["Sam"].id, "declined", "Omar", "no", "", BY))
+    assert "a colleague" in book.cold_verdict(who["Lee"].company_id, who["Lee"].id)
+    assert any("via Dana is at 'asked'" in x for x in go(book.todo(state))) and "Dana" in build(book, state)[0]["checks"]["route"]["note"]
+
+
+def test_a_win_needs_a_value_given_here(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, "proposal", None, "", BY, "scope")); go(state.set_deal(sam.id, value=50000))
+    with pytest.raises(Refused, match="needs its value"):
+        go(book.deal(state, sam.id, "won", None, "", BY, "signed"))

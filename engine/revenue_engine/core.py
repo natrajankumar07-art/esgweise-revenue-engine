@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -74,9 +75,17 @@ SECRET_SHAPES = re.compile(r"gh[opsu]_[A-Za-z0-9]{20}|github_pat_|(?<![A-Za-z0-9
 SECRET_WORDS = ("password", "passphrase", "secret", "credential", "token", "api_key", "apikey", "cookie")
 
 
+def _where(e) -> str:
+    at = getattr(e, "problem_mark", None)
+    return f" (line {at.line + 1})" if at else ""
+
+
 def load_settings(home) -> dict:
     home = Path(home).resolve()
-    s = yaml.safe_load((home / "revenue.yaml").read_text())
+    try:
+        s = yaml.safe_load((home / "revenue.yaml").read_text())
+    except yaml.YAMLError as e:
+        raise Refused(f"revenue.yaml can't be read{_where(e)}. Text that contains ': ' needs quotes around it") from None
     if not isinstance(s, dict):
         raise Refused("revenue.yaml is empty or not a list of settings")
     if s.setdefault("slug", home.name) != home.name:
@@ -88,7 +97,10 @@ def load_settings(home) -> dict:
             raise Refused(f"{name} seems to hold a key. Keys go in this workspace's .env")
     private = home / "private.yaml"
     if private.is_file():
-        more = yaml.safe_load(private.read_text()) or {}
+        try:
+            more = yaml.safe_load(private.read_text()) or {}
+        except yaml.YAMLError as e:
+            raise Refused(f"private.yaml can't be read{_where(e)}. Text that contains ': ' needs quotes around it") from None
         if extra := set(more) - {"open_questions", "primary_sources"}:
             raise Refused(f"private.yaml may hold only open_questions and primary_sources, not {', '.join(sorted(extra))}")
         for key in more:
@@ -170,6 +182,11 @@ def _parents(domain: str) -> list[str]:
     """mail.x.com -> itself and x.com: an opt-out for a domain covers what is under it."""
     labels = _site(domain).split(".")
     return [".".join(labels[i:]) for i in range(len(labels) - 1)]
+
+
+def _fold(*names) -> tuple:
+    """Names ready to compare, in any script. SQLite's lower() knows only a-z."""
+    return tuple(unicodedata.normalize("NFC", str(n or "")).strip().casefold() for n in names)
 
 
 def _plain(name: str) -> str:
@@ -302,15 +319,15 @@ class Book:
         """Before anything is written: no address or profile in the file may
         already belong to someone else, here or at another company."""
         with closing(sqlite3.connect(self.home / "data" / "sellbird.db", timeout=20)) as db:
-            saved = db.execute("SELECT p.id, lower(COALESCE(p.first_name,'')), lower(COALESCE(p.last_name,'')), lower(COALESCE(p.email,'')), "
+            saved = db.execute("SELECT p.id, COALESCE(p.first_name,''), COALESCE(p.last_name,''), lower(COALESCE(p.email,'')), "
                                "COALESCE(p.linkedin_url,''), COALESCE(c.domain,''), COALESCE(c.name, p.company, '') "
                                "FROM prospects p LEFT JOIN companies c ON c.id = p.company_id").fetchall()
         taken = {}
         for a in accounts:
             for b in a["buyers"]:
-                me = (b["first_name"].lower(), b["last_name"].lower())
+                me = _fold(b["first_name"], b["last_name"])
                 who = f"{b['first_name']} {b['last_name']} ({a['name']})"
-                known = {p[0] for p in saved if p[1:3] == me and p[5] == a["domain"]}
+                known = {p[0] for p in saved if _fold(*p[1:3]) == me and p[5] == a["domain"]}
                 for i, value in ((3, b["email"]), (4, b["linkedin"])):
                     if not value:
                         continue
@@ -318,7 +335,7 @@ class Book:
                         raise Refused(f"{who}: {value} is listed for two people")
                     for p in saved:
                         if p[i] == value and p[0] not in known:
-                            raise Refused(f"{who}: {value} is already saved for {p[1].title()} {p[2].title()} at {p[6] or 'no company'}. "
+                            raise Refused(f"{who}: {value} is already saved for {p[1]} {p[2]} at {p[6] or 'no company'}. "
                                           "Use that name if it's the same person, or leave the address out; nothing was loaded")
 
     async def load(self, state, accounts: list[dict]) -> dict:
@@ -349,10 +366,10 @@ class Book:
                        "ON CONFLICT(company_id) DO UPDATE SET country=excluded.country, segment=excluded.segment, workspace=excluded.workspace",
                        (cid, a["name"], a["country"], a["segment"], self.settings["slug"]))
             buyers = []
-            known = {(p.first_name.lower(), p.last_name.lower()): p.id
+            known = {_fold(p.first_name, p.last_name): p.id
                      for p in await state.get_contacts_for_company(cid)}
             for b in a.get("buyers") or []:
-                pid = known.get((b["first_name"].lower(), b["last_name"].lower()))
+                pid = known.get(_fold(b["first_name"], b["last_name"]))
                 if not pid:
                     # An address read somewhere is a guess until a verifier says otherwise,
                     # and Sellbird never sends to a guess.
@@ -565,18 +582,15 @@ class Book:
             return "no verified need, so there is no offer to make"
         if not founder_approved(offer):
             return f"the founder has not approved the offer for {offer['service']}"
-        lead, via = self.decision(prospect_id, "lead"), {}
+        lead, met = self.decision(prospect_id, "lead"), self.intro_of(prospect_id)
         if day := self.waiting_until(prospect_id):
             return f"this person asked us to come back on {day}"
-        for r in self.rows("SELECT decision, detail FROM decisions WHERE prospect_id = ? AND gate = 'intro' ORDER BY id", (prospect_id,)):
-            via[json.loads(r["detail"])["via"]] = r["decision"]          # where each introducer stands
-        met = next(((who, step) for who, step in via.items() if step in ("asked", "agreed", "introduced")), None)
         if lead:
             return f"this person is already a lead you {lead['decision']}, so no cold email"
-        if met:
-            return f"an introduction via {met[0]} is at '{met[1]}', so no cold email"
+        if met and met["decision"] in ("asked", "agreed", "introduced"):
+            return f"an introduction via {met['detail']['via']} is at '{met['decision']}', so no cold email"
         for b in self.rows("SELECT prospect_id FROM buyers WHERE company_id = ? AND prospect_id != ?", (company_id, prospect_id)):
-            i, l = self.decision(b["prospect_id"], "intro"), self.decision(b["prospect_id"], "lead")
+            i, l = self.intro_of(b["prospect_id"]), self.decision(b["prospect_id"], "lead")
             if (l and l["decision"] == "qualified") or (not l and i and i["decision"] in ("asked", "agreed", "introduced")):
                 return "a colleague is already a lead or being introduced, so no cold email to this company"
         got = self.rows("SELECT * FROM buyers WHERE prospect_id=?", (prospect_id,))
@@ -604,11 +618,13 @@ class Book:
                     return db_file.parents[1].name
             with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=20)) as db:
                 if db.execute(f"SELECT 1 FROM suppressions WHERE reason != 'bounced' AND ((kind = 'domain' AND lower(value) IN ({','.join('?' * len(covers))})) "
-                              "OR (kind = 'address' AND lower(value) = ?))", (*covers, email)).fetchone() or (first or email) and db.execute(
-                        "SELECT 1 FROM prospects p LEFT JOIN companies c ON c.id = p.company_id WHERE p.status = 'opted_out' AND "
-                        "((? != '' AND lower(p.email) = ?) OR (lower(c.domain) = ? AND lower(p.first_name) = ? AND lower(p.last_name) = ?))",
-                        (email, email, domain, first.lower(), last.lower())).fetchone():
+                              "OR (kind = 'address' AND lower(value) = ?))", (*covers, email)).fetchone():
                     return db_file.parents[1].name
+                me = _fold(first, last)
+                for to, f_, l_, site in db.execute("SELECT p.email, p.first_name, p.last_name, c.domain FROM prospects p "
+                                                   "LEFT JOIN companies c ON c.id = p.company_id WHERE p.status = 'opted_out'"):
+                    if (email and _fold(to) == _fold(email)) or (domain and any(me) and _site(site or "") == domain and _fold(f_, l_) == me):
+                        return db_file.parents[1].name
         return ""
 
     def asked_to_stop(self, person: dict) -> bool:
@@ -649,6 +665,15 @@ class Book:
                         (prospect_id, gate))
         return {**got[0], "detail": json.loads(got[0]["detail"])} if got else None
 
+    def intro_of(self, prospect_id: str) -> dict | None:
+        """The introduction that has come furthest. Each introducer has their
+        own latest step, so asking a second one doesn't hide the first."""
+        latest = {}
+        for r in self.rows("SELECT * FROM decisions WHERE prospect_id = ? AND gate = 'intro' ORDER BY id", (prospect_id,)):
+            r["detail"] = json.loads(r["detail"]); latest[r["detail"]["via"]] = r
+        far = {"introduced": 3, "agreed": 2, "asked": 1, "to_ask": 0}
+        return max(latest.values(), key=lambda r: (far.get(r["decision"], -1), r["id"]), default=None)
+
     def log(self, prospect_id, gate, decision, detail, by):
         self.write("INSERT INTO decisions (prospect_id, gate, decision, detail, decided_by, at) VALUES (?,?,?,?,?,?)",
                    (prospect_id, gate, decision, json.dumps(detail), by, now()))
@@ -664,7 +689,7 @@ class Book:
         if decision == "qualified":
             if self.asked_to_stop(rec["person"]):
                 raise Refused("this person opted out")
-            met = self.decision(prospect_id, "intro")
+            met = self.intro_of(prospect_id)
             if not (met and met["decision"] == "introduced") and not any(
                     m.get("sender") == "prospect" for c in rec["conversations"] for m in c["thread"]):
                 raise Refused("they haven't replied; a lead needs their own words")
@@ -684,7 +709,7 @@ class Book:
     async def intro(self, state, prospect_id: str, status: str, via: str, outcome: str, follow_up: str, by: str) -> dict:
         """Record one step of an introduction. The buyer, company, lead, meeting
         and deal are the ones already here; nothing is sent."""
-        was = self.decision(prospect_id, "intro") or {"decision": "", "detail": {}}
+        was = self.intro_of(prospect_id) or {"decision": "", "detail": {}}
         old = was["detail"]
         rec, via = await state.person_record(prospect_id), via.strip() or old.get("via", "")
         acc = self.account(rec["person"]["company_id"]) if rec else None
@@ -773,7 +798,7 @@ class Book:
         """Every introduction and the opportunity that came of it."""
         L = []
         for pid, p in (await self._people(state)).items():
-            i = self.decision(pid, "intro")
+            i = self.intro_of(pid)
             if i is None:
                 continue
             d, lead, rec = i["detail"], self.decision(pid, "lead"), await state.person_record(pid)
@@ -842,7 +867,7 @@ class Book:
                 raise Refused("no meeting is recorded, so there is no opportunity yet")
             if value is not None and value < 1:
                 raise Refused("give the value as a whole number above 0, or leave it out")
-            if stage == "won" and not (value or rec["person"]["deal_value"]):
+            if stage == "won" and not (value or self.agreed_value(prospect_id)):
                 raise Refused("a win needs its value, as the founder states it")
         self.log(prospect_id, "commercial", stage, {"value": value, "founder_said": founder_said.strip(), "next": next_step}, by)
         out = await state.set_deal(prospect_id, value=value, next_step=next_step or None)
@@ -873,7 +898,7 @@ class Book:
             lead, f, name = self.decision(pid, "lead"), self.decision(pid, "founder"), p.full_name()
             if self.asked_to_stop(rec["person"]) or rec["person"]["stage"] in ("won", "lost"):
                 continue
-            i, wait = self.decision(pid, "intro"), self.waits_until(pid, rec)
+            i, wait = self.intro_of(pid), self.waits_until(pid, rec)
             if wait:
                 if wait["on"] <= date.today().isoformat():
                     L.append(f"Time to go back to {name} ({p.company}): {wait['why']}. Then record it:  {me} later \"{name}\" --on YYYY-MM-DD --why \"...\"  or  {me} qualify \"{name}\" qualified")
@@ -898,6 +923,9 @@ class Book:
         stop = [f"{c['name']} is {c['cold_contact']}" for c in self.settings["countries"].values() if c["cold_contact"] != "open"]
         if stop:
             L.append("Cold email is off: " + ", ".join(stop) + ".")
+        for name in dict.fromkeys(self.offer(r["company_id"]).get("service") for r in self.rank() if r["target"] != "rejected" and not r["closed"]):
+            if name and not founder_approved(self.settings["services"][name]):
+                L.append(f"When the founder agrees to the {name} offer, put this line under it in revenue.yaml:  founder_approved: {json.dumps(offer_text(self.settings['services'][name]), ensure_ascii=False)}")
         off = [n for n, s in self.settings["services"].items() if not founder_approved(s)]
         if off:
             L.append(f"The founder has not approved these offers: {', '.join(off)}.")
@@ -925,7 +953,7 @@ class Book:
         offer = self.offer(r["company_id"])
         if not founder_approved(offer):
             return f"the founder's yes to the {offer['service']} offer" if offer else "a verified need"
-        steps = [i["decision"] for p in people if (i := self.decision(p.id, "intro"))]
+        steps = [i["decision"] for p in people if (i := self.intro_of(p.id))]
         if live := [x for x in steps if x not in ("declined", "no_answer")]:
             return f"the introduction, now at '{live[-1].replace('_', ' ')}'"
         return "someone who can introduce us" if r["cold_contact"] != "open" else "your approval of a first email"
@@ -994,7 +1022,7 @@ class Book:
         if acc is None:
             raise Refused("this person's company is not an account in this workspace")
         roles = {b["prospect_id"]: b["role"] for b in self.rows("SELECT * FROM buyers WHERE company_id=?", (p["company_id"],))}
-        met = self.decision(prospect_id, "intro")
+        met = self.intro_of(prospect_id)
         said = [m["content"] for c in rec["conversations"] for m in c["thread"] if m.get("sender") == "prospect"]
         sent = [e for e in rec["emails"] if e["status"] == "sent"]
         ev = sorted((e for e in self.evidence(p["company_id"]) if e["kind"] != "context"), key=lambda e: e["kind"])
@@ -1038,7 +1066,7 @@ class Book:
         out = {}
         for p in await q("SELECT id, stage, deal_value, lead_source FROM prospects"):
             cid = first.get(p["id"])
-            met_via = self.decision(p["id"], "intro")
+            met_via = self.intro_of(p["id"])
             via = met_via["detail"]["via"] if met_via and met_via["decision"] == "introduced" else ""
             active = cid or via or p["id"] in replied or p["id"] in met or p["stage"] not in ("new", "", None)
             if not active:

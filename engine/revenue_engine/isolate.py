@@ -29,6 +29,32 @@ def _config_guard() -> None:
         dumper.add_representer(RevOnly, lambda d, data: d.represent_mapping(TAG, data))
 
 
+def shipped_files(source) -> list[str] | None:
+    """What Sellbird itself ships, when its files come from a checkout (None = an installed package, all shipped)."""
+    import subprocess
+    if source is None or not (Path(source) / ".git").exists():
+        return None
+    got = subprocess.run(["git", "-C", str(source), "ls-files"], capture_output=True, text=True)
+    if got.returncode:
+        raise RuntimeError(f"git can't list Sellbird's own files, so nothing was copied: {got.stderr.strip()[:200]}")
+    return got.stdout.splitlines()
+
+
+def _seed_only_shipped() -> None:
+    """Sellbird copies its default files into a workspace before any command
+    runs. What it learned about another business must not come along."""
+    import sellbird.home as sellbird_home
+    plain = sellbird_home.seed_home
+
+    def seed_home(home, source):
+        shipped = shipped_files(source)          # before anything is copied
+        made = plain(home, source)
+        for f in [f for f in made if shipped is not None and f not in shipped]:
+            (Path(home) / f).unlink(); made.remove(f)
+        return made
+    sellbird_home.seed_home = seed_home
+
+
 def isolate(home: Path) -> None:
     home = Path(home).resolve()
     for name in ("sellbird.yaml", "sellbird.local.yaml"):
@@ -39,6 +65,7 @@ def isolate(home: Path) -> None:
         if name.startswith(KEY_PREFIXES):
             del os.environ[name]
     _config_guard()
+    _seed_only_shipped()
 
     import sellbird.config as config
     import sellbird.secrets as secrets

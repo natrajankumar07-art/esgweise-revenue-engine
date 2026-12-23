@@ -100,10 +100,7 @@ async def run(args) -> None:
     s, owner = book.settings, book.settings["owner"]
     if args.do == "init":
         from sellbird.home import bundled_defaults, seed_home
-        shipped = shipped_files(bundled_defaults())          # before anything is copied
-        made = seed_home(home(), bundled_defaults())
-        for f in [f for f in made if shipped is not None and f not in shipped]:       # e.g. what Sellbird learned about another business
-            (home() / f).unlink(); made.remove(f)
+        made = seed_home(home(), bundled_defaults())         # only what Sellbird ships: see isolate.py
         env = home() / ".env"
         if not env.exists():
             env.write_text("# Keys for this workspace only. See .env.example for the names.\n"); env.chmod(0o600)
@@ -173,7 +170,7 @@ async def run(args) -> None:
             return
         p = await _pick_person(book, state, args.person)
         if not args.status and not args.via:                    # looking is not recording
-            i = book.decision(p.id, "intro")
+            i = book.intro_of(p.id)
             print(f"  {p.full_name()}, {p.company}: " + (f"{i['decision'].replace('_', ' ')}, via {i['detail']['via']}" if i else "no introduction recorded"))
             return
         got = await book.intro(state, p.id, args.status or "to_ask", args.via, args.outcome, args.follow_up,
@@ -298,17 +295,6 @@ def configure(parser):
             print(f"  Refused: {e}", file=sys.stderr)
             raise SystemExit(1)
     return go
-
-
-def shipped_files(source) -> list[str] | None:
-    """What Sellbird itself ships, when its files come from a checkout (None = an installed package, all shipped)."""
-    import subprocess
-    if source is None or not (Path(source) / ".git").exists():
-        return None
-    got = subprocess.run(["git", "-C", str(source), "ls-files"], capture_output=True, text=True)
-    if got.returncode:
-        raise Refused(f"git can't list Sellbird's own files, so nothing was copied: {got.stderr.strip()[:200]}")
-    return got.stdout.splitlines()
 
 
 def guard_writer() -> None:

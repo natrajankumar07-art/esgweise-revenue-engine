@@ -69,7 +69,7 @@ class Stage:
         import yaml
 
         from revenue_engine.core import Book
-        f = self.home / "revenue.yaml"; s = yaml.safe_load(f.read_text()); change(s); f.write_text(yaml.safe_dump(s))
+        f = self.home / "revenue.yaml"; s = yaml.safe_load(f.read_text()); change(s); f.write_text(yaml.safe_dump(s, sort_keys=False))
         self.book = Book(self.home)
 
     async def due(self, item):
@@ -361,6 +361,7 @@ def leaks(spaces: Path, names: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    import yaml
     engine, real, sb = (Path(a).resolve() for a in argv)
     names, failed = sorted(p.parent.name for p in real.glob("*/revenue.yaml") if p.parent.name in VALUE), []
     with tempfile.TemporaryDirectory(prefix="rev-pilot-") as t:
@@ -368,6 +369,12 @@ def main(argv: list[str]) -> int:
         for w in names:
             shutil.copytree(real / w, spaces / w, ignore=shutil.ignore_patterns("data", ".env", "private.yaml", "research", "drafts"))
             (spaces / w / "data").mkdir(); (spaces / w / ".env").write_text("")
+            f = spaces / w / "revenue.yaml"; s = yaml.safe_load(f.read_text())       # start closed, however far the real one has come
+            for c in s["countries"].values():
+                c["cold_contact"] = "hold"
+            for x in s["services"].values():
+                x["founder_approved"] = False
+            f.write_text(yaml.safe_dump(s, sort_keys=False))
 
         def run(w, stages=STAGES):
             """One business, stage by stage. The three run at the same time."""

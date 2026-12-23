@@ -60,7 +60,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
     needs, offer = book._needs(cid), book.offer(cid)
     top = next((e for e in ev if needs and e["id"] == needs[0][1]["id"]), None)
     order, timing = _timing(ev)
-    steps = [(i["decision"], i["detail"]["via"], p.full_name()) for p in people if (i := book.decision(p.id, "intro"))]
+    steps = [(i["decision"], i["detail"]["via"], p.full_name()) for p in people if (i := book.intro_of(p.id))]
     route = next((x for want_ in ("introduced", "agreed", "asked", "to_ask") for x in steps if x[0] == want_), None)
     # A plan that may be over is not a current need. Training plans run for a year at most.
     may_be_over = [e for e in ev if e["kind"] == "stated_need" and not e["due"] and s.get("plans_need_end_date", False)]

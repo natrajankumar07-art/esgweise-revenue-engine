@@ -33,7 +33,7 @@ roles:
 required_roles: [champion, economic_buyer, evaluator]
 
 # What ESGweise can sell, matched to a need the account shows. One ladder per service.
-# url: where ESGweise says it does this. fit: 0 to 1. founder_approved: false stops every email making that offer. When the founder agrees, paste the offer there exactly as `todo` or the report shows it.
+# url: where ESGweise says it does this. fit: 0 to 1. founder_approved: false stops every email making that offer. When the founder agrees, replace that line with the one `todo` prints.
 # Every 'consideration' offer is a PROPOSAL: the founder decides whether to give it, who does it, and how many.
 services:
   financed emissions and climate risk:
