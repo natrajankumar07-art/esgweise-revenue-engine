@@ -172,7 +172,19 @@ def close_other_ways(home) -> None:
     from revenue_engine.core import Book
     if _sellbird:
         return
-    _sellbird.update(approve=StateManager.approve_outbox, reject=StateManager.reject_outbox_item)
+    _sellbird.update(approve=StateManager.approve_outbox, reject=StateManager.reject_outbox_item, suppress=StateManager.add_suppression)
+
+    async def add_suppression(self, kind, value, reason="manual", source=""):
+        """A person's no replaces an earlier bounce, which counts only here."""
+        new = await _sellbird["suppress"](self, kind, value, reason, source)
+        if not new and reason != "bounced":
+            async with self._connect() as db:
+                cur = await db.execute("UPDATE suppressions SET reason = ?, source = ? WHERE kind = ? AND value = ? AND reason = 'bounced'",
+                                       (reason if reason in self.SUPPRESSION_REASONS else "manual", source[:200], kind, self.suppression_key(kind, value)))
+                await db.commit()
+                new = cur.rowcount > 0
+        return new
+    StateManager.add_suppression = add_suppression
 
     async def approve_outbox(self, item_id=None):
         book = Book(home())

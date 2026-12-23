@@ -375,15 +375,14 @@ class Book:
         self.upgrade()
         people = 0
         for a in accounts:
-            facts = [e["claim"] for e in a["evidence"] if e["kind"] == "profile"]
             cid = await state.add_company(Company(
                 name=a["name"], domain=a["domain"], website=a.get("website") or f"https://{a['domain']}",
-                description=" ".join(facts)[:1000], industry=a["segment"],
+                industry=a["segment"],
                 location=self.settings["countries"][a["country"]]["name"],
                 source="account_research", source_url=a["evidence"][0]["url"]))
             async with state._connect() as db:           # Sellbird keeps what it saved first
-                await db.execute("UPDATE companies SET description = ?, industry = ?, location = ? WHERE id = ?",
-                                 (" ".join(facts)[:1000], a["segment"], self.settings["countries"][a["country"]]["name"], cid))
+                await db.execute("UPDATE companies SET industry = ?, location = ? WHERE id = ?",
+                                 (a["segment"], self.settings["countries"][a["country"]]["name"], cid))
                 await db.commit()
             self.write("INSERT INTO accounts (company_id, name, country, segment, workspace) VALUES (?,?,?,?,?) "
                        "ON CONFLICT(company_id) DO UPDATE SET country=excluded.country, segment=excluded.segment, workspace=excluded.workspace",
@@ -491,7 +490,10 @@ class Book:
                 for e in self.evidence(acc["company_id"]) if e["kind"] in ("stated_need", "observed_gap", "trigger")]
 
     def _profile(self, company_id: str) -> list[str]:
-        return [f"About them: {e['claim']}" for e in self.evidence(company_id) if e["kind"] == "profile"]
+        """What the Writer may take as said by the company: recent, and from the
+        company, a regulator or an exchange. A news site's words are not."""
+        domain = self.domain(self.account(company_id))
+        return [e["claim"] for e in self.evidence(company_id) if e["kind"] == "profile" and self.quality(domain, e["source_url"]) == 1.0]
 
     def _note_facts(self, company_id: str, facts: list[str]) -> bool:
         """Remember what the Writer was told and since when. True when something
@@ -521,6 +523,7 @@ class Book:
         value = max(1, score["total"]) if acc["target"] == "approved" and not self.other_offer() else 0
         listed = {b["prospect_id"] for b in self.rows("SELECT prospect_id FROM buyers WHERE company_id=?", (company_id,))}
         async with state._connect() as db:
+            await db.execute("UPDATE companies SET description = ? WHERE id = ?", (" ".join(self._profile(company_id))[:1000], company_id))
             for p in await state.get_contacts_for_company(company_id):
                 write = p.id in listed and not self.decision(p.id, "later") and not self._warm(company_id, p.id) and not self.opted_out(self.domain(acc), p.email, p.first_name, p.last_name)
                 await db.execute("UPDATE prospects SET personalization_notes = ?, score = ? WHERE id = ?",
@@ -721,7 +724,7 @@ class Book:
         if met and met["decision"] in ("asked", "agreed", "introduced"):
             return f"an introduction via {met['detail']['via']} is at '{met['decision']}', so no cold email"
         with closing(sqlite3.connect(self.home / "data" / "sellbird.db", timeout=20)) as db:       # everyone there, listed as a buyer or not
-            others = [i for (i,) in db.execute("SELECT id FROM prospects WHERE company_id = ? AND id != ?", (company_id, prospect_id))]
+            others = [i for (i,) in db.execute("SELECT id FROM prospects WHERE company_id = ? AND id != ? AND COALESCE(stage, '') != 'lost'", (company_id, prospect_id))]
         for other in others:
             i, l = self.intro_of(other), self.decision(other, "lead")
             if (l and l["decision"] == "qualified") or (not l and i and i["decision"] in ("asked", "agreed", "introduced")):
@@ -786,7 +789,10 @@ class Book:
                 wrote = {d for to, c in db.execute(
                     "SELECT lower(o.to_email), lower(COALESCE(c.domain, '')) FROM outbox o LEFT JOIN prospects p ON p.id = o.prospect_id "
                     "LEFT JOIN companies c ON c.id = p.company_id WHERE o.status = 'sent' AND o.sent_at > datetime('now', ?)",
-                    (f"-{days} days",)) for d in (to.rpartition("@")[2], _site(c)) if d}
+                    (f"-{days} days",)).fetchall() + db.execute(          # and what was sent by hand
+                    "SELECT lower(p.email), lower(COALESCE(c.domain, '')) FROM settings s JOIN prospects p ON s.key = 'manual_send:' || p.id "
+                    "LEFT JOIN companies c ON c.id = p.company_id WHERE s.value != '' AND s.updated_at > datetime('now', ?)",
+                    (f"-{days} days",)).fetchall() for d in (to.rpartition("@")[2], _site(c)) if d}
                 if any(a == b or a.endswith("." + b) or b.endswith("." + a) for a in ours for b in wrote):
                     return "wait", f"{other.name} wrote to this company in the last {days} days"
         return "", ""
@@ -1000,9 +1006,12 @@ class Book:
             raise Refused("give the time as YYYY-MM-DDTHH:MM+04:00") from None
         if when.tzinfo is None:
             raise Refused("say which time zone, for example +04:00 for Dubai")
+        was = (await state.person_record(prospect_id) or {"person": {"stage": ""}})["person"]["stage"]
         got = await state.record_booking(prospect_id, starts_at=starts_at, note="Founder accepted: " + f["detail"]["said"], by=by)
         if got is None:
             raise Refused("they opted out, so no meeting was recorded")
+        if was in ("proposal", "won"):               # a kick-off call doesn't undo the deal
+            await state.set_stage(prospect_id, was, by=by, reason="another meeting", manual=True)
         self.log(prospect_id, "meeting", "booked", {"at": starts_at}, by)
         return got
 
@@ -1027,6 +1036,8 @@ class Book:
         self.log(prospect_id, "commercial", stage, {"value": value, "founder_said": founder_said.strip(), "next": next_step}, by)
         out = await state.set_deal(prospect_id, value=value, next_step=next_step or None)
         await state.set_stage(prospect_id, stage, by=by, reason=next_step or stage, manual=True)
+        if self.account(rec["person"]["company_id"]):
+            await self.sync(state, rec["person"]["company_id"])
         return out
 
     # ── what needs Kumar, and what was decided ──

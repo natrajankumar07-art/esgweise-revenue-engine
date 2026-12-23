@@ -1131,3 +1131,72 @@ def test_a_missing_setting_is_named(env, key):
     home, *_ = env
     with pytest.raises(Refused, match=f"no '{key}'"):
         change(home, lambda s: s.pop(key))
+
+
+# ── tenth review, 23 December 2026 ──
+
+@pytest.mark.parametrize("stage, key", [("proposal", "open_value"), ("won", "won_value")])
+def test_another_meeting_keeps_the_deal(env, stage, key):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, stage, 50000, "", BY, "Signed"))
+    go(book.meeting(state, sam.id, f"{SOON}T15:00+04:00", BY))
+    assert go(book.summary(state))["results"][key] == 50000
+
+
+def test_a_second_hand_or_old_profile_is_never_the_companys_own_words(env):
+    home, book, state = env
+    a = account(); a["evidence"] += [{**ev("profile", "Is up for sale.", D), "url": "https://news.example.net/x"},
+                                     {**ev("profile", "Has two boats.", D), "as_of": (date.today() - timedelta(days=500)).isoformat()}]
+    go(book.load(state, [a])); go(verify(state, f"sam@{D}")); book = clear(home); approved(book, state)
+    brain = go(write_campaign(home, state)); told = " ".join(brain.prompts)
+    assert "Runs toll roads." in told and "up for sale" not in told and "two boats" not in told
+    with sqlite3.connect(book.path) as c:
+        c.execute("UPDATE evidence SET as_of = '2020-01-01' WHERE claim = 'Runs toll roads.'")
+    go(book.before_writing(state))
+    assert go(state.get_company(people(book, state)["Sam"].company_id)).description == ""
+
+
+def test_a_lost_deal_frees_the_colleagues(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state)
+    go(book.intro(state, who["Sam"].id, "introduced", "Dana", "They spoke.", "", BY))
+    go(book.qualify(state, who["Sam"].id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY))
+    assert "a colleague" in book.cold_verdict(who["Lee"].company_id, who["Lee"].id)
+    go(book.deal(state, who["Sam"].id, "lost", None, "", BY))
+    assert book.cold_verdict(who["Lee"].company_id, who["Lee"].id) == ""
+    assert go(state.get_prospect(who["Lee"].id)).score > 0 and "Sam" not in str(build(book, state)[0]["campaign"]["write_to"])
+    assert "already a lead" in book.cold_verdict(who["Sam"].company_id, who["Sam"].id)
+
+
+def test_every_cycle_brings_back_people_who_may_be_written_to(env):
+    from sellbird.extensions import run_tick_steps
+    home, book, state = env
+    go(book.load(state, [account()])); go(verify(state, f"sam@{D}")); book = clear(home); approved(book, state)
+    text = (home / "sellbird.yaml").read_text(); line = next(x for x in text.splitlines() if x.strip().startswith("entry:"))
+    (home / "sellbird.local.yaml").write_text(text.replace(line, '    entry: "something else"')); go(run_tick_steps(None, state))
+    assert go(state.count_writable_prospects()) == 0
+    (home / "sellbird.local.yaml").unlink(); go(run_tick_steps(None, state))
+    assert go(state.count_writable_prospects()) == 1
+
+
+def test_an_email_sent_by_hand_counts_for_the_sister_workspaces(three):
+    _, spaces = three
+    book, state = spaces["riskweise"]; mine = spaces["esgweise"][0]
+    p = next(iter(people(book, state, "Shared Example").values()))
+    assert mine.elsewhere("x@shared.example.com", "shared.example.com") == ("", "")
+    go(state.set_setting("manual_send:" + p.id, "queued"))
+    assert mine.elsewhere("x@shared.example.com", "shared.example.com")[0] == "wait"
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE settings SET updated_at = '2020-01-01 00:00:00' WHERE key LIKE 'manual_send:%'")
+    assert mine.elsewhere("x@shared.example.com", "shared.example.com") == ("", "")
+
+
+def test_a_no_counts_after_an_earlier_bounce(three):
+    _, spaces = three
+    state, mine = spaces["riskweise"][1], spaces["esgweise"][0]
+    go(state.add_suppression("address", "pat@shared.example.com", "bounced", source="bounce")); assert mine.opted_out("shared.example.com", "pat@shared.example.com") == ""
+    go(state.add_suppression("address", "Pat@shared.example.com", "manual", source="cli"))
+    assert mine.opted_out("shared.example.com", "pat@shared.example.com") == "riskweise"
+    go(state.add_suppression("address", "pat@shared.example.com", "bounced", source="bounce")); assert mine.opted_out("shared.example.com", "pat@shared.example.com") == "riskweise"

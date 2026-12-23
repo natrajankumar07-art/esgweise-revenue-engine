@@ -37,6 +37,6 @@ A cold email leaves only when all of these are true: you approved the account, y
 Settings: `workspaces/NAME/revenue.yaml` (ICP, services and offers, ranking, countries, criteria), `sellbird.yaml` (sender, offer), `.env` (this workspace's keys only).
 On a new Mac, install Sellbird, then run `.venv/bin/pip install cryptography` in its folder: approvals are signed with it.
 
-A new workspace is a new folder in `workspaces/` with its own `revenue.yaml` and `sellbird.yaml`, then `./rev NAME init`.
+A new workspace is a new folder in `workspaces/` with its own `revenue.yaml`, `sellbird.yaml` and `skills/` (copy them from a workspace here and change them), then `./rev NAME init`.
 
 Tests: `engine/tests/test_workflow.py`. Run them after every Sellbird upgrade. One fails if Sellbird adds a key we don't isolate.

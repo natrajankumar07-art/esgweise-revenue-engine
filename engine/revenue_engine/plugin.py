@@ -361,10 +361,19 @@ def guard_writer() -> None:
     Writer.run, Writer._group_prospects = run_ours, one_company_each
 
 
+async def refresh(ctx) -> None:
+    """Every cycle: who may be written to today. The Writer alone can't do it:
+    Sellbird starts it only when someone is already waiting to be written to."""
+    book = Book(home())
+    await book.before_writing(ctx.state)
+    await book.withdraw_stale(ctx.state)
+
+
 def install(registry):
     from revenue_engine.isolate import _config_guard
     _config_guard()
     approval.close_other_ways(lambda: home())
     guard_writer()
+    registry.add_tick_step("revenue.refresh", refresh)
     registry.add_send_rule("revenue.target", send_gate)
     registry.add_cli_command("revenue", configure, help="Accounts, gates and attribution for this workspace")
