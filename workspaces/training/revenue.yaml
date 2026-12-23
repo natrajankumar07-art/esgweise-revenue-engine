@@ -57,7 +57,8 @@ services:
     problem: "Staff have to show they understand a rule that changed."
     outcome: "a session plan tied to the duties of each role"
     educational: "the free knowledge checks on the Trainingweise site"
-    consideration: "a one-page session plan for one regulated team. No accreditation is claimed"
+    consideration: "a one-page session plan for one regulated team"
+    note: "No accreditation is claimed"            # for you, never for an email
     commercial: "In-house programme at a fixed price after a scoping call. Founder sets scope and fee."
     founder_approved: false
   Tailored organisational programmes:

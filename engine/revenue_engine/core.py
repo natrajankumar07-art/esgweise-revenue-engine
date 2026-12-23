@@ -140,6 +140,9 @@ def founder_approved(offer: dict) -> bool:
     return isinstance(said, str) and bool(said.strip()) and said.split() == offer_text(offer).split()
 
 
+AGAIN = "they wrote again after you closed this"
+
+
 def offer_text(offer: dict) -> str:
     """All an email promises: what we offer and what it gives them."""
     return f"{offer.get('consideration') or ''} What it gives them: {offer.get('outcome') or ''}"
@@ -778,7 +781,7 @@ class Book:
         """What the sister workspaces say about this address. The same person
         writes for all of them, so one opt-out counts everywhere, and one
         company isn't approached by two of them at once. Nothing else is read."""
-        from sellbird.state import MAYBE_SENT_PREFIX
+        from sellbird.state import FREE_MAIL_DOMAINS, MAYBE_SENT_PREFIX
         email = email.strip().lower()
         domain = email.rpartition("@")[2]
         days = self.settings.get("sister_contact_gap_days", 90)
@@ -790,7 +793,7 @@ class Book:
                 if db.execute("SELECT 1 FROM suppressions WHERE reason != 'bounced' AND lower(value) IN (?, ?) UNION "
                               "SELECT 1 FROM prospects WHERE lower(email) = ? AND status = 'opted_out'", (email, domain, email)).fetchone():
                     return "stop", f"they asked {other.name} not to write again"
-                ours = {d for d in (domain, _site(site)) if d}
+                ours = {d for d in (domain, _site(site)) if d and d not in FREE_MAIL_DOMAINS}
                 wrote = {d for to, c in db.execute(
                     "SELECT lower(o.to_email), lower(COALESCE(c.domain, '')) FROM outbox o LEFT JOIN prospects p ON p.id = o.prospect_id "
                     "LEFT JOIN companies c ON c.id = p.company_id WHERE (o.status = 'sent' AND o.sent_at > datetime('now', ?)) "
@@ -819,6 +822,8 @@ class Book:
         when nobody has spoken to them yet, and in words."""
         rec = await state.person_record(prospect_id)
         lead, stage = self.decision(prospect_id, "lead"), rec["person"]["stage"] or "new"
+        if self.wrote_again(prospect_id, rec):
+            return "in hand", AGAIN
         if stage == "lost" or (lead and lead["decision"] == "rejected"):
             return "over", "lost" if stage == "lost" else "you rejected this lead"
         if stage != "won" and (wait := self.waits_until(prospect_id, rec)):
@@ -857,7 +862,9 @@ class Book:
             if open_:
                 raise Refused("not answered: " + ", ".join(open_))
         await self._stop_sequence(state, rec)
-        self.log(prospect_id, "lead", decision, answers, by)
+        self.log(prospect_id, "lead", decision, {**answers, "heard": self._heard(rec)} if decision == "rejected" else answers, by)
+        if decision == "qualified" and rec["person"]["stage"] == "lost":
+            await state.set_stage(prospect_id, "talking", by=by, reason="a lead again", manual=True)
         if self.account(rec["person"]["company_id"]):
             await self.sync(state, rec["person"]["company_id"])
 
@@ -929,12 +936,19 @@ class Book:
         """How many messages this person has sent us."""
         return sum(m.get("sender") == "prospect" for c in rec["conversations"] for m in c["thread"])
 
+    def wrote_again(self, prospect_id: str, rec: dict) -> bool:
+        """They wrote after Kumar rejected the lead or the deal was lost."""
+        lead, deal = self.decision(prospect_id, "lead"), self.decision(prospect_id, "commercial")
+        end = deal if deal and deal["decision"] == "lost" and (not lead or deal["id"] > lead["id"]) else lead if lead and lead["decision"] == "rejected" else None
+        return bool(end) and "heard" in end["detail"] and self._heard(rec) > end["detail"]["heard"]
+
     def waits_until(self, prospect_id: str, rec: dict) -> dict | None:
         """The open 'later', unless they wrote again or anything was decided since."""
         d = self.decision(prospect_id, "later")
         if d and self._heard(rec) > d["detail"].get("heard", 0):
             return None
-        newer = [x for g in ("intro", "lead", "founder", "meeting", "commercial") if (x := self.decision(prospect_id, g)) and d and x["id"] > d["id"]]
+        newer = [x for g in ("intro", "lead", "founder", "meeting", "commercial") if (x := self.decision(prospect_id, g)) and d and x["id"] > d["id"]
+                 and (g != "intro" or x["decision"] == "introduced")]           # looking for an introducer isn't talking to them
         return None if d is None or newer else d["detail"]
 
     # ── companies found but not researched yet ──
@@ -969,8 +983,11 @@ class Book:
             if i is None:
                 continue
             d, lead, rec = i["detail"], self.decision(pid, "lead"), await state.person_record(pid)
-            value = rec["person"]["deal_value"]
-            result = f"{rec['person']['stage'].replace('_', ' ')}" + (f", {value} {self.settings['currency']}" if value else "") if lead and lead["decision"] == "qualified" else "no qualified opportunity yet"
+            # Only what was recorded with the founder's words; Sellbird's own stage and value can be set by a button.
+            deal, value, result = self.decision(pid, "commercial"), self.agreed_value(pid), "no qualified opportunity yet"
+            if lead and lead["decision"] == "qualified":
+                now_at = deal["decision"] if deal and deal["id"] > lead["id"] else "meeting booked" if rec["meetings"] else "qualified"
+                result = now_at + (f", {value} {self.settings['currency']}" if value and now_at in ("proposal", "won") else "")
             L.append(f"{self.settings['workspace']}: {p.company}, {p.full_name()} ({p.title}), via {d['via']}: {i['decision'].replace('_', ' ')}"
                      + (f". {d['outcome']}" if d["outcome"] else "") + (f". Follow up {d['follow_up']}" if d["follow_up"] else "") + f". Result: {result}")
         return L or ["No introductions recorded."]
@@ -1040,7 +1057,7 @@ class Book:
                 raise Refused("no meeting is recorded, so there is no opportunity yet")
             if stage == "won" and not (value or self.agreed_value(prospect_id)):
                 raise Refused("a win needs its value, as the founder states it")
-        self.log(prospect_id, "commercial", stage, {"value": value, "founder_said": founder_said.strip(), "next": next_step}, by)
+        self.log(prospect_id, "commercial", stage, {"value": value, "founder_said": founder_said.strip(), "next": next_step, "heard": self._heard(rec)}, by)
         out = await state.set_deal(prospect_id, value=value, next_step=next_step or None)
         await state.set_stage(prospect_id, stage, by=by, reason=next_step or stage, manual=True)
         if self.account(rec["person"]["company_id"]):
@@ -1069,25 +1086,32 @@ class Book:
         for pid, p in (await self._people(state)).items():
             rec = await state.person_record(pid)
             lead, f, name = self.decision(pid, "lead"), self.decision(pid, "founder"), p.full_name()
-            if self.asked_to_stop(rec["person"]) or rec["person"]["stage"] in ("won", "lost"):
+            if self.asked_to_stop(rec["person"]):
                 continue
+            if self.wrote_again(pid, rec):
+                L.append(f"{name} ({p.company}) wrote again after you closed this. Is it a lead now?  {me} qualify \"{name}\" qualified  or  {me} qualify \"{name}\" rejected --reason \"...\"")
+                continue
+            if rec["person"]["stage"] in ("won", "lost"):
+                continue
+            booked = self.decision(pid, "meeting")
+            met = rec["meetings"] and not (booked and lead and booked["id"] < lead["id"])      # a meeting before this lead was reopened is not its meeting
             i, wait = self.intro_of(pid), self.waits_until(pid, rec)
             if wait:
                 if wait["on"] <= date.today().isoformat():
                     L.append(f"Time to go back to {name} ({p.company}): {wait['why']}. Then record it:  {me} later \"{name}\" --on YYYY-MM-DD --why \"...\"  or  {me} qualify \"{name}\" qualified")
             elif i and not lead and i["decision"] == "introduced":
                 L.append(f"{name} was introduced. Is it a lead?  {me} qualify \"{name}\" qualified")
+            elif not lead and self._heard(rec):
+                L.append(f"{name} replied. Is it a lead?  {me} qualify \"{name}\" qualified")
             elif i and not lead and i["decision"] in ("to_ask", "asked", "agreed") and i["detail"]["follow_up"] <= date.today().isoformat():
                 L.append(f"Introduction to {name} via {i['detail']['via']} is at '{i['decision'].replace('_', ' ')}'. Record the next step:  {me} intro \"{name}\" asked --follow-up 2027-01-12")
-            elif not lead and any(m.get("sender") == "prospect" for c in rec["conversations"] for m in c["thread"]):
-                L.append(f"{name} replied. Is it a lead?  {me} qualify \"{name}\" qualified")
             elif lead and lead["decision"] == "qualified" and (not f or f["decision"] == "more_info" or f["id"] < lead["id"]):
                 L.append(f"Ask the founder about {name}:  {me} brief \"{name}\"  then  {me} founder \"{name}\" accepted --said \"...\"")
             elif lead and lead["decision"] == "rejected":
                 continue
-            elif self.accepted(pid) and not rec["meetings"]:
+            elif self.accepted(pid) and not met:
                 L.append(f"Agree a time with {name}, then:  {me} meeting \"{name}\" --at 2027-01-12T10:00+04:00")
-            elif rec["meetings"] and rec["person"]["stage"] == "meeting_booked":
+            elif met and rec["person"]["stage"] == "meeting_booked":
                 L.append(f"After {name}'s meeting, record what the founder decided:  {me} deal \"{name}\" proposal --value N --founder-said \"...\"")
         posts = await state.count_social_posts("pending_review")
         if posts:
@@ -1117,6 +1141,8 @@ class Book:
         for p in people:
             if wait := self.waits_until(p.id, await state.person_record(p.id)):
                 return f"{wait['on']}, when {p.full_name()} asked to talk again"
+            if stands[p.id][1] == AGAIN:
+                return f"your answer: {p.full_name()} wrote again"
             if stands[p.id][0]:
                 return f"nothing new: {p.full_name()} is at '{stands[p.id][1]}'"
         for q in self.settings.get("open_questions", []):

@@ -65,7 +65,8 @@ services:
     problem: "Models need a check by someone who did not build them."
     outcome: "a list of what an independent validation would cover for their models"
     educational: "the articles on model risk on the Riskweise site"
-    consideration: "a short outline of a validation plan. Never for a model Riskweise built"
+    consideration: "a short outline of a validation plan"
+    note: "Never for a model Riskweise built"            # for you, never for an email
     commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
     founder_approved: false
   Internal audit:
@@ -74,7 +75,8 @@ services:
     problem: "A small firm has no full-time internal audit team."
     outcome: "a first-year audit plan outline by risk"
     educational: "the governance articles on the Riskweise site"
-    consideration: "a one-page outline of an outsourced audit plan. Never over work Riskweise did"
+    consideration: "a one-page outline of an outsourced audit plan"
+    note: "Never over work Riskweise did"            # for you, never for an email
     commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
     founder_approved: false
   AML and regulatory advisory:
@@ -83,7 +85,8 @@ services:
     problem: "The rules changed and the controls have to be shown to work."
     outcome: "a list of the controls to test first"
     educational: "the AML articles on the Riskweise site"
-    consideration: "a short question list for an AML controls review. No reference work is known, so say so if asked"
+    consideration: "a short question list for an AML controls review"
+    note: "No reference work is known, so say so if asked"            # for you, never for an email
     commercial: "Scoped work after a 30-minute fit check. Founder sets scope and fee."
     founder_approved: false
   IFRS 18:

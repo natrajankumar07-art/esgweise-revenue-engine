@@ -100,7 +100,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
                      + [e["claim"] for e in ev if e["proof"] == "unverified"],
         "campaign": {"service": NONE} if top is None else {
             "service": offer["service"], "problem": offer["problem"], "outcome": offer["outcome"],
-            "free_help": offer["educational"], "offer": offer["consideration"], "founder_approved_offer": founder_approved(offer),
+            "free_help": offer["educational"], "offer": offer["consideration"], "offer_note": offer.get("note", ""), "founder_approved_offer": founder_approved(offer),
             # The only claims a message may state as fact. Inferred ones are questions to ask, not facts to tell.
             "may_state": [{"claim": e["claim"], "source_url": e["source_url"]} for e in ev
                           if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"] and e not in may_be_over],

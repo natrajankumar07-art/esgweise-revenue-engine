@@ -72,7 +72,8 @@ services:
     problem: "A management system has to be ready before the outside certification audit."
     outcome: "a list of what to close before the certification body arrives"
     educational: "ESGweise's free ISO internal-audit checklists"
-    consideration: "a short written readiness checklist for one standard. ESGweise is not a certification body"
+    consideration: "a short written readiness checklist for one standard"
+    note: "ESGweise is not a certification body"            # for you, never for an email
     commercial: "Scoped readiness work. Founder sets scope and fee."
     founder_approved: false
 

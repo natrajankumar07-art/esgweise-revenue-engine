@@ -1,5 +1,6 @@
 """One test for each problem an outside code review found on 23 December 2026."""
 import asyncio
+import json
 import os
 import sys
 import sqlite3
@@ -1253,3 +1254,79 @@ def test_a_bad_research_file_is_named(tmp_path, text):
         f.write_text(text)
     with pytest.raises(Refused, match="research.yaml"):
         plugin._read_list(str(f))
+
+
+# ── twelfth review, 23 December 2026 ──
+
+def say(state, pid, *texts):
+    """What this person has written, in full, in one conversation."""
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("DELETE FROM conversations WHERE prospect_id = ?", (pid,))
+    if texts:
+        reply(state, pid, texts[0])
+        with sqlite3.connect(state.db_path) as c:
+            c.execute("UPDATE conversations SET thread_json = ? WHERE prospect_id = ?", (json.dumps([{"sender": "prospect", "content": t} for t in texts]), pid))
+
+
+def test_a_reply_shows_even_when_an_introducer_was_noted(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]
+    go(book.intro(state, sam.id, "to_ask", "Dana", "", "", BY)); say(state, sam.id, "yes, call me")
+    assert "Sam Rivers replied" in str(go(book.todo(state)))
+
+
+def test_noting_an_introducer_keeps_the_promised_date(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.later(state, sam.id, TODAY, "budget", BY)); go(book.intro(state, sam.id, "to_ask", "Dana", "", "", BY))
+    assert "Time to go back to Sam" in str(go(book.todo(state)))
+    go(book.intro(state, sam.id, "introduced", "Dana", "They spoke.", "", BY)); assert "Time to go back" not in str(go(book.todo(state)))
+
+
+@pytest.mark.parametrize("how", ["rejected", "lost"])
+def test_someone_closed_who_writes_again_is_shown(env, how):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; say(state, sam.id, "Tell me more.")
+    ok = {q: "x" for q in book.settings["qualification"]}
+    if how == "rejected":
+        go(book.qualify(state, sam.id, {"reason": "no budget"}, "rejected", BY))
+    else:
+        go(book.qualify(state, sam.id, ok, "qualified", BY)); go(book.deal(state, sam.id, "lost", None, "", BY))
+    assert "Sam" not in str(go(book.todo(state))) and go(book.standing(state, sam.id))[0] == "over"
+    say(state, sam.id, "Tell me more.", "We have budget now.")
+    assert "wrote again" in str(go(book.todo(state))) and go(book.standing(state, sam.id))[0] == "in hand"
+    go(book.qualify(state, sam.id, ok, "qualified", BY)); t = str(go(book.todo(state)))
+    assert "wrote again" not in t and "Ask the founder about Sam" in t
+
+
+def test_introductions_show_only_what_the_founder_agreed(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.intro(state, sam.id, "introduced", "Dana", "They spoke.", "", BY))
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY))
+    go(state.set_deal(sam.id, value=50000)); go(state.set_stage(sam.id, "won", by="you", reason="button", manual=True))
+    line, = go(book.intros(state)); assert "Result: qualified" in line and "50000" not in line
+
+
+def test_two_people_on_a_shared_mail_provider_are_not_one_company(three):
+    _, spaces = three
+    book, state = spaces["riskweise"]; mine = spaces["esgweise"][0]; p = next(iter(people(book, state, "Shared Example").values()))
+    item, = queue(state, p.id, status="sent")
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE outbox SET to_email = 'owner-a@gmail.com', sent_at = datetime('now') WHERE id = ?", (item,))
+    assert mine.elsewhere("owner-b@gmail.com", "other.example.org") == ("", "")
+    assert mine.elsewhere("owner-b@gmail.com", "shared.example.com")[0] == "wait"
+
+
+def test_offers_hold_no_notes_to_ourselves():
+    for f in (ROOT / "workspaces").glob("*/revenue.yaml"):
+        for s in yaml.safe_load(f.read_text())["services"].values():
+            assert ". " not in s["consideration"], s["consideration"]
+
+
+@pytest.mark.parametrize("words", [["export", "--all"], ["companies"]])
+def test_contact_lists_are_written_out_only_by_a_person(env, tmp_path, words):
+    home, *_ = env
+    out = tmp_path / "list.csv"
+    r = subprocess.run([str(ROOT / "engine" / "rev"), "esgweise", *words, "--out", str(out)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(home.parent)})
+    assert r.returncode == 1 and "your decision" in r.stdout and not out.exists()
