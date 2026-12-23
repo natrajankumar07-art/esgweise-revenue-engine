@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 from revenue_engine import approval
-from revenue_engine.core import INTRO, Book, Refused, now, founder_approved
+from revenue_engine.core import INTRO, Book, Refused, _where, now, founder_approved
 
 PAUSE = "New workspace: cold sending stays off until the launch blockers are cleared."
 
@@ -47,7 +47,12 @@ async def target_gate(check):
     also needs an approved account and offer, a current contact and a cleared
     country. An error here holds it. What passes is written to the log."""
     from sellbird.send_hooks import Cancel, Hold
+    from sellbird.config import load_config
     book, item = Book(home()), check.item
+    # Sellbird reads its settings once, when it starts. The address and opt-out
+    # line under the email must be the ones Kumar signs, so both come from the file.
+    if check.config is not None:
+        check.config.compliance = load_config(str(book.config_file())).compliance
     state, why = approval.problem(book, item, check.config)
     if state:
         return (Cancel if state == "cancel" else Hold)(why)
@@ -116,6 +121,20 @@ async def _pick_person(book: Book, state, text: str):
     return hits[0]
 
 
+def _read_list(path: str):
+    """A research file: a list of entries, or a clear reason why not."""
+    f = Path(path).expanduser()
+    try:
+        got = yaml.safe_load(f.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        raise Refused(f"can't read {f}") from None
+    except yaml.YAMLError as e:
+        raise Refused(f"{f.name} is not valid YAML{_where(e)}") from None
+    if not isinstance(got, list) or not got or not all(isinstance(x, dict) for x in got):
+        raise Refused(f"{f.name} must be a list with at least one entry; see engine/examples")
+    return got
+
+
 async def run(args) -> None:
     from sellbird.state import StateManager
     book, state = Book(home()), StateManager()
@@ -135,7 +154,7 @@ async def run(args) -> None:
             await state.set_setting("sending_paused", PAUSE)
         print(f"  {s['workspace']}: {len(made)} default files added, sending paused.")
     elif args.do == "load":
-        print(" ", await book.load(state, yaml.safe_load(Path(args.file).expanduser().read_text())))
+        print(" ", await book.load(state, _read_list(args.file)))
     elif args.do == "rank":
         for i, r in enumerate(book.rank(), 1):
             print(f"\n  {i}. {r['name']} ({r['country']}, {r['segment']})   Tier {r['tier']}   fit {r['total']}/100")
@@ -212,7 +231,7 @@ async def run(args) -> None:
         print(f"  Recorded: go back to {p.full_name()} on {args.on}. Their queued emails are cancelled. Nothing was sent.")
     elif args.do == "candidates":
         if args.file:
-            print(f"  {await book.suggest(state, yaml.safe_load(Path(args.file).expanduser().read_text()))} new.")
+            print(f"  {await book.suggest(state, _read_list(args.file))} new.")
         for c in await book.candidates(state):
             print(f"  {c['name']} ({c['domain'] or 'no website'}), from {c['source']}: {c['url'] or 'no link'}")
         print("\n  Found, not researched. Each becomes an account with `load`, once there is evidence.")

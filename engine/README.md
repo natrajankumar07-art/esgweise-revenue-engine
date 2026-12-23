@@ -17,7 +17,7 @@ Always use `rev`. Plain `sellbird` can't run or send from a workspace: it stops 
 | See the ranking | `rank`: how well each account matches what we sell | anyone |
 | **See who to work on first, and why** | `intel`, or `intel NAME`. `--json` gives the full record for a campaign brief: checked facts, triggers, buyers, offer, and what is not known | anyone; changes nothing |
 | Approve a target | `target "Northwind" approved --reason "..."` | Kumar, in a terminal |
-| Read a sample message | `draft Attakoya` (never enters the Outbox) | anyone |
+| Read a sample message | `draft "Sam Rivers"` (never enters the Outbox) | anyone |
 | Choose your approval passphrase (once, for all workspaces) | `approver` | Kumar, in a terminal |
 | Write the campaign | `run` | anyone |
 | Read each email, then approve or reject it | `approve` (one passphrase at the end covers the batch) | Kumar, in a terminal |

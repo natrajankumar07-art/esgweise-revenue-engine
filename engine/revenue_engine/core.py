@@ -199,8 +199,8 @@ def _fold(*names) -> tuple:
 
 def _plain(name: str) -> str:
     """A company name without its legal ending, to notice the same firm twice."""
-    words = re.sub(r"[^\w ]", "", name.casefold()).split()         # letters of any script
-    return " ".join(w for w in words if w not in ("the", "pjsc", "psc", "pjs", "llc", "ltd", "limited", "plc", "company", "co", "qpsc", "ksc", "bsc", "saog", "wll", "inc")) or name.strip()
+    words = re.sub(r"[^\w ]", "", re.sub(r"[-\u2010-\u2015/&]", " ", name.casefold())).split()         # letters of any script
+    return " ".join(w for w in words if w not in ("the", "pjsc", "psc", "pjs", "llc", "ltd", "limited", "plc", "company", "co", "qpsc", "ksc", "bsc", "saog", "wll", "inc", "jsc", "sjsc", "kscp", "kscc", "saoc", "fze", "fzco", "fzc", "dmcc")) or name.strip()
 
 
 class Book:
@@ -724,10 +724,14 @@ class Book:
         if met and met["decision"] in ("asked", "agreed", "introduced"):
             return f"an introduction via {met['detail']['via']} is at '{met['decision']}', so no cold email"
         with closing(sqlite3.connect(self.home / "data" / "sellbird.db", timeout=20)) as db:       # everyone there, listed as a buyer or not
-            others = [i for (i,) in db.execute("SELECT id FROM prospects WHERE company_id = ? AND id != ? AND COALESCE(stage, '') != 'lost'", (company_id, prospect_id))]
-        for other in others:
+            others = [(i, s) for i, s in db.execute("SELECT id, COALESCE(NULLIF(stage, ''), 'new') FROM prospects WHERE company_id = ? AND id != ? AND COALESCE(stage, '') != 'lost'", (company_id, prospect_id))]
+        for other, stage in others:
             i, l = self.intro_of(other), self.decision(other, "lead")
-            if (l and l["decision"] == "qualified") or (not l and i and i["decision"] in ("asked", "agreed", "introduced")):
+            if l and l["decision"] == "rejected":
+                continue
+            if day := self.waiting_until(other):
+                return f"a colleague asked us to come back on {day}, so no cold email to this company until then"
+            if l or stage != "new" or (i and i["decision"] in ("asked", "agreed", "introduced")):
                 return "a colleague is already a lead or being introduced, so no cold email to this company"
         return ""
 
@@ -774,6 +778,7 @@ class Book:
         """What the sister workspaces say about this address. The same person
         writes for all of them, so one opt-out counts everywhere, and one
         company isn't approached by two of them at once. Nothing else is read."""
+        from sellbird.state import MAYBE_SENT_PREFIX
         email = email.strip().lower()
         domain = email.rpartition("@")[2]
         days = self.settings.get("sister_contact_gap_days", 90)
@@ -788,8 +793,9 @@ class Book:
                 ours = {d for d in (domain, _site(site)) if d}
                 wrote = {d for to, c in db.execute(
                     "SELECT lower(o.to_email), lower(COALESCE(c.domain, '')) FROM outbox o LEFT JOIN prospects p ON p.id = o.prospect_id "
-                    "LEFT JOIN companies c ON c.id = p.company_id WHERE o.status = 'sent' AND o.sent_at > datetime('now', ?)",
-                    (f"-{days} days",)).fetchall() + db.execute(          # and what was sent by hand
+                    "LEFT JOIN companies c ON c.id = p.company_id WHERE (o.status = 'sent' AND o.sent_at > datetime('now', ?)) "
+                    "OR ((o.status = 'sending' OR substr(COALESCE(o.error, ''), 1, ?) = ?) AND COALESCE(o.updated_at, o.created_at) > datetime('now', ?))",      # it may have arrived
+                    (f"-{days} days", len(MAYBE_SENT_PREFIX), MAYBE_SENT_PREFIX, f"-{days} days")).fetchall() + db.execute(          # and what was sent by hand
                     "SELECT lower(p.email), lower(COALESCE(c.domain, '')) FROM settings s JOIN prospects p ON s.key = 'manual_send:' || p.id "
                     "LEFT JOIN companies c ON c.id = p.company_id WHERE s.value != '' AND s.updated_at > datetime('now', ?)",
                     (f"-{days} days",)).fetchall() for d in (to.rpartition("@")[2], _site(c)) if d}
@@ -916,6 +922,7 @@ class Book:
         # Whatever is still queued for them would go out before that day.
         await self._stop_sequence(state, rec)
         self.log(prospect_id, "later", "wait", {"on": day.isoformat(), "why": why.strip(), "heard": self._heard(rec)}, by)
+        await self.sync(state, rec["person"]["company_id"])         # it holds, or frees, the colleagues too
 
     @staticmethod
     def _heard(rec: dict) -> int:

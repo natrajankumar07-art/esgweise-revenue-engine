@@ -557,8 +557,8 @@ def test_not_now_holds_mail_written_afterwards(env):
     home, book, state = env
     go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
     go(book.later(state, sam.id, SOON, "budget", BY)); go(book.before_writing(state))
-    assert "come back on" in book.cold_verdict(sam.company_id, sam.id) and people(book, state)["Sam"].score == 0 and people(book, state)["Lee"].score > 0
-    go(book.later(state, sam.id, TODAY, "budget", BY)); assert book.cold_verdict(sam.company_id, sam.id) == ""
+    assert "come back on" in book.cold_verdict(sam.company_id, sam.id) and people(book, state)["Sam"].score == 0 and people(book, state)["Lee"].score == 0
+    go(book.later(state, sam.id, TODAY, "budget", BY)); assert book.cold_verdict(sam.company_id, sam.id) == "" and people(book, state)["Lee"].score > 0
 
 
 def test_a_bounce_elsewhere_is_not_an_opt_out_at_the_gate(three):
@@ -1014,7 +1014,7 @@ def test_a_meeting_ends_the_wait(env):
     assert any("After Sam Rivers's meeting" in x for x in go(book.todo(state))) and any(x.split("  ")[1].startswith("meeting: booked") for x in go(book.history(state)))
 
 
-@pytest.mark.parametrize("how, call, buyers", [("later", "in hand", "Lee"), ("rejected", "qualified", "Lee"), ("won", "in hand", "Lee"), ("lost", "qualified", "Lee")])
+@pytest.mark.parametrize("how, call, buyers", [("later", "in hand", ""), ("rejected", "qualified", "Lee"), ("won", "in hand", ""), ("lost", "qualified", "Lee")])
 def test_intel_knows_what_already_happened(env, how, call, buyers):
     _, book, state = env
     go(book.load(state, [account()])); sam = people(book, state)["Sam"]
@@ -1026,7 +1026,7 @@ def test_intel_knows_what_already_happened(env, how, call, buyers):
     else:
         go(state.set_stage(sam.id, how, by=BY, reason="x", manual=True))
     r = build(book, state)[0]
-    assert r["call"] == call and r["so_far"][0].startswith("Sam Rivers: ") and [x.split()[0] for x in r["campaign"]["write_to"]] == [buyers]
+    assert r["call"] == call and r["so_far"][0].startswith("Sam Rivers: ") and (r["campaign"]["write_to"][0].split()[0] == buyers if buyers else r["campaign"]["write_to"] == "no evidence available")
 
 
 def test_a_rejected_contact_does_not_close_the_account(env):
@@ -1200,3 +1200,56 @@ def test_a_no_counts_after_an_earlier_bounce(three):
     go(state.add_suppression("address", "Pat@shared.example.com", "manual", source="cli"))
     assert mine.opted_out("shared.example.com", "pat@shared.example.com") == "riskweise"
     go(state.add_suppression("address", "pat@shared.example.com", "bounced", source="bounce")); assert mine.opted_out("shared.example.com", "pat@shared.example.com") == "riskweise"
+
+
+# ── eleventh review, 23 December 2026 ──
+
+def test_an_address_added_while_sellbird_runs_goes_out_as_signed(env):
+    from test_workflow import sign
+    home, book, state, items = ready(env)
+    first = next(i for i in items if i["step"] == 1); box = Mailbox(); s = sender(home, state, box)        # already running
+    from revenue_engine.isolate import _config_guard
+    _config_guard(); c = yaml.safe_load((home / "sellbird.yaml").read_text()); c.setdefault("compliance", {})["postal_address"] = "1 Example Street"
+    (home / "sellbird.yaml").write_text(yaml.safe_dump(c, sort_keys=False)); go(sign(home, state, first["id"]))
+    with sqlite3.connect(state.db_path) as db:
+        db.execute("UPDATE outbox SET send_at = '2025-01-01T00:00:00' WHERE id = ?", (first["id"],))
+    go(s._drain_due())
+    assert len(box.sent) == 1 and "1 Example Street" in box.sent[0][2]
+
+
+@pytest.mark.parametrize("status, error", [("failed", True), ("sending", False)])
+def test_an_uncertain_send_counts_for_the_sister_workspaces(three, status, error):
+    from sellbird.state import MAYBE_SENT_PREFIX
+    _, spaces = three
+    book, state = spaces["riskweise"]; mine = spaces["esgweise"][0]; p = next(iter(people(book, state, "Shared Example").values()))
+    item, = queue(state, p.id, status=status)
+    go(state.update_outbox_item(item, error=(MAYBE_SENT_PREFIX + "send error") if error else ""))
+    assert mine.elsewhere("x@shared.example.com", "shared.example.com")[0] == "wait"
+    go(state.update_outbox_item(item, status="failed", error="recipient refused"))
+    assert mine.elsewhere("x@shared.example.com", "shared.example.com") == ("", "")
+
+
+def test_not_now_from_one_person_pauses_the_company(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state)
+    go(book.later(state, who["Sam"].id, SOON, "budget", BY))
+    assert SOON in book.cold_verdict(who["Lee"].company_id, who["Lee"].id)
+    go(book.qualify(state, who["Sam"].id, {"reason": "wrong role"}, "rejected", BY))
+    assert book.cold_verdict(who["Lee"].company_id, who["Lee"].id) == ""
+
+
+@pytest.mark.parametrize("one, two", [("Example Bank KSCP", "Example Bank"), ("Al-Noor Example", "Al Noor Example"), ("Example P.J.S.C.", "Example JSC")])
+def test_one_company_under_two_spellings_is_refused(env, one, two):
+    _, book, state = env
+    go(book.load(state, [account(one, "a.example.com")]))
+    with pytest.raises(Refused, match="share a name or a website"):
+        go(book.load(state, [account(two, "b.example.org")]))
+
+
+@pytest.mark.parametrize("text", ["", "name: x", "- just text", "a: [", None])
+def test_a_bad_research_file_is_named(tmp_path, text):
+    f = tmp_path / "research.yaml"
+    if text is not None:
+        f.write_text(text)
+    with pytest.raises(Refused, match="research.yaml"):
+        plugin._read_list(str(f))
