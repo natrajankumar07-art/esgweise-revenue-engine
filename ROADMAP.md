@@ -3,17 +3,119 @@
 The only roadmap for the software. Updated 23 December 2026.
 Target accounts, buyers, drafts and founder answers are private and stay on Kumar's Mac, never here.
 
-**Next task:** switch the private folder on Kumar's Mac to this version, after this branch is merged. Back up, copy `engine/` and the settings, move questions and file hosts that name targets into `private.yaml`, add end dates to the Corporate Training plans, then run `intel` in all three.
+**Next task for the business:** the founder says who at the pilot account would take a call, and what the group has done for it.
+**Next software milestone:** the campaign brief generator (4). It has not been started.
 
-## Phases
-| Phase | State |
-|---|---|
-| 1. Workspaces, evidence, ranking | Done and tested |
-| 2. Account intelligence: who first, why, what isn't known | Done and tested, not yet switched on for the live accounts |
-| 3. Campaign preparation: email drafts, post drafts, offers | Partly done; offers wait for the founder |
-| 4. First real conversation, through an introduction | Waiting on the founder |
-| 5. Email outreach | Blocked: legal advice, mailbox |
-| 6. Pipeline and revenue | Built and tested on invented data only |
+## The twelve milestones
+'Tested on invented data' means the tests and `./rev all pilot` pass. No email, meeting, deal or revenue here is real yet.
+
+### 1. Three-workspace account intelligence
+- **Status:** Implemented and tested. Live since 23 December 2026.
+- **Evidence:** Merged as 638f24a; 214 tests; 11 real accounts ranked in three separate databases, none lost or changed on the switch.
+- **Gap:** Five known defects, below. No automatic tests on GitHub.
+- **Depends on:** None.
+- **Commercial value:** Shows who to call first, and why not the others.
+- **Next task:** Fix the five defects, each with a test that fails today.
+- **Accepted when:** All five fixed, reviewed and switched on.
+
+### 2. ICP and account intelligence refinement
+- **Status:** Partially implemented.
+- **Evidence:** Segments, services, fit weights and evidence rules in each `revenue.yaml`; tested.
+- **Gap:** The weights are judgement: no real reply has tested them. Triggers are found by reading. No live account has a buying signal.
+- **Depends on:** Real conversations; a paid source only if approved.
+- **Commercial value:** Fewer wasted approaches.
+- **Next task:** Refresh evidence that turns 400 days old from February 2027, best accounts first.
+- **Accepted when:** Each account worked on has a need stated within the last 400 days, or is parked.
+
+### 3. Buyer intelligence and committee coverage
+- **Status:** Partially implemented.
+- **Evidence:** Roles, dates and gaps for each account, in `intel`; tested.
+- **Gap:** 1 of 11 live accounts has every key role confirmed as current. No recorded route to any buyer.
+- **Depends on:** The founder's contacts; companies' own websites.
+- **Commercial value:** Without a person and a route there is no meeting.
+- **Next task:** Confirm the current holders of the key roles at the two accounts called 'qualified'.
+- **Accepted when:** Every key role there has a named, current holder with a source, or is stated as empty.
+
+### 4. Campaign brief generator
+- **Status:** Not implemented.
+- **Evidence:** Only its inputs exist: the `campaign` part of `intel --json`.
+- **Gap:** The brief itself.
+- **Depends on:** An offer the founder approves.
+- **Commercial value:** Turns research into one agreed message and one ask.
+- **Next task:** Print a one-page brief from one `intel` record, refusing whatever has no source.
+- **Accepted when:** Each claim links to its evidence; inferred needs appear only as questions; an unapproved offer is marked.
+
+### 5. Multi-channel orchestration
+- **Status:** Not implemented.
+- **Evidence:** Only the rules that stop clashes: no cold email while an introduction is live, 90 days between sister businesses; tested.
+- **Gap:** No plan of steps across introduction, email and LinkedIn.
+- **Depends on:** Milestones 4, 6 and 7.
+- **Commercial value:** One coherent approach for each company.
+- **Next task:** Write the order of steps for one account by hand and use it in the pilot.
+- **Accepted when:** One account's steps, dates and owners show in `todo`.
+
+### 6. LinkedIn and Instagram engagement preparation
+- **Status:** Partially implemented.
+- **Evidence:** Post drafts with approve and skip, one playbook for each business; tested. The playbooks are off.
+- **Gap:** No monitoring or comment drafts, no Instagram discovery, no real post written.
+- **Depends on:** Buyers' real questions; Kumar's accounts.
+- **Commercial value:** Familiarity before a first call; not a source of leads yet.
+- **Next task:** Draft one post for each business from a question a real buyer asked.
+- **Accepted when:** Three posts approved or rejected by Kumar; nothing published by software.
+
+### 7. Personalised email preparation and approval
+- **Status:** Implemented and tested on invented data.
+- **Evidence:** Drafts from sourced facts only; only Kumar's signature lets an email send; tested.
+- **Gap:** Loaded addresses stay guesses and are never emailed. No mailbox, passphrase or approved offer.
+- **Depends on:** Legal advice, outreach domain, founder's offers.
+- **Commercial value:** Reaches buyers nobody can introduce.
+- **Next task:** Add a command that checks one loaded address, asking before it spends.
+- **Accepted when:** A checked address can be drafted to; an unchecked one can't.
+
+### 8. Reply management and lead qualification
+- **Status:** Implemented and tested on invented data.
+- **Evidence:** Replies stop the sequence; `qualify` needs every answer in words; tested.
+- **Gap:** No real reply yet. Two of the five known defects are here.
+- **Depends on:** Milestone 7 or an introduction.
+- **Commercial value:** No interested buyer is missed.
+- **Next task:** Fix the declined lead and the colleague who waits for nothing.
+- **Accepted when:** Both cases show in `todo` with the right next command.
+
+### 9. Meeting coordination and founder handover
+- **Status:** Implemented and tested on invented data.
+- **Evidence:** `brief`, `founder`, `meeting`: no meeting without the founder's yes; tested.
+- **Gap:** No calendar link: times are agreed by hand. No real meeting yet.
+- **Depends on:** A qualified lead; the founder's availability.
+- **Commercial value:** The first point where revenue becomes possible.
+- **Next task:** Use it for the first real introduction.
+- **Accepted when:** One real meeting recorded with the founder's own words.
+
+### 10. Pipeline management
+- **Status:** Implemented and tested on invented data.
+- **Evidence:** One stage for each person, `todo`, `later`, `all report`; tested.
+- **Gap:** A reopened lead can use its earlier meeting. No real opportunity in it.
+- **Depends on:** Milestone 9.
+- **Commercial value:** Nothing stalls unseen.
+- **Next task:** Fix the reopened lead.
+- **Accepted when:** A reopened lead needs a new meeting before a proposal.
+
+### 11. Proposal and opportunity tracking
+- **Status:** Partially implemented.
+- **Evidence:** Proposal, won and lost, with value and the founder's words; tested on invented data.
+- **Gap:** No proposal documents, expiry dates or versions. A reopened deal can reuse its old value.
+- **Depends on:** Founder sets scope and price.
+- **Commercial value:** Shows what is really on the table.
+- **Next task:** Fix the reused value.
+- **Accepted when:** A win or proposal after a reopened deal needs its own value.
+
+### 12. Revenue attribution and reporting
+- **Status:** Implemented and tested on invented data.
+- **Evidence:** Each result is credited once, to the campaign or introduction that began it; tested.
+- **Gap:** No real revenue to attribute.
+- **Depends on:** Milestones 9 to 11.
+- **Commercial value:** Shows which work earns money.
+- **Next task:** Run the report after the first real meeting.
+- **Accepted when:** The report matches a hand count of real records.
 
 ## Completed and tested
 Run with the commands in `engine/README.md`. 214 tests pass on Sellbird 0.5.0 (commit b9787e4).
@@ -47,6 +149,14 @@ Run with the commands in `engine/README.md`. 214 tests pass on Sellbird 0.5.0 (c
 | LinkedIn and Instagram | Post drafts with approval | Monitoring and Instagram discovery. Nothing can publish |
 | Nurture | "Not now" returns on its date | Nurture content |
 
+## Known defects
+Found by the thirteenth review, on the merged version. None sends an email, leaks data or passes an approval. No live account has reached any of them.
+- A win or proposal recorded without a value on a reopened deal takes the value from before it was lost.
+- A reopened lead can go to a proposal on its earlier meeting.
+- A lead the founder declines drops out of `todo` but still holds its colleagues until it is rejected with `qualify`.
+- `todo` can suggest a step back for an introduction, with a fixed example date.
+- After someone replies and is closed, the screens can say a colleague waits for a first email that Sellbird won't write.
+
 ## Known limits
 - An address loaded with an account stays a guess, and Sellbird never emails a guess. A command that checks it with a verifier is needed before the first campaign.
 - A company that changes its name must be loaded under its old name until someone renames it here.
@@ -55,7 +165,6 @@ Run with the commands in `engine/README.md`. 214 tests pass on Sellbird 0.5.0 (c
 - Someone who opted out and is listed under another spelling and another address is not recognised.
 
 ## Not implemented
-- Campaign brief written from an `intel` record. The inputs are in its `campaign` part.
 - Automatic tests on GitHub.
 - India: no accounts, consent rules not researched.
 
