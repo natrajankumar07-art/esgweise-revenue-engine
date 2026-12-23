@@ -31,8 +31,9 @@ case "$WORDS" in
     echo "Approve emails with:  ./rev $WS approve   (it asks for your passphrase)"; exit 1 ;;
   # The add-on's own commands ask for you where it matters.
   todo|approve|approve\ *|reject\ *|approver|candidates*|post*|later\ *|intro*|init|load\ *|rank|intel*|target\ *|draft\ *|qualify\ *|founder\ *|meeting\ *|deal\ *|report*|summary|brief\ *|log) ;;
-  # Sellbird commands that decide, spend and reveal nothing.
-  run|status|"status --check"|usage|companies*|export*|"import "*|warmup*|recommended|leads|"leads add "*|mentions|signals|sending|"sending pause"|"sending status"|\
+  # Sellbird commands that decide, spend and reveal nothing. An import that checks addresses uses paid credits.
+  "import "*" --no-check"|"import "*" --no-check "*|"import "*" --dry-run"|"import "*" --dry-run "*|\
+  status|"status --check"|usage|companies*|export*|warmup*|recommended|leads|"leads add "*|mentions|signals|sending|"sending pause"|"sending status"|\
   suppressions|"suppressions list"|"suppressions add "*|social|"social list"|"social skip "*|"social off "*|outbox|"outbox --reject "*|"discover --providers"|"discover --estimate") ;;
   *)  # Everything else is Kumar's: typed at a terminal, never by a script or an agent.
     [ -t 0 ] && [ -t 1 ] || { echo "This is your decision: run it yourself in a terminal."; exit 1; } ;;

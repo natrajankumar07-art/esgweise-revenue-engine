@@ -1036,3 +1036,98 @@ def test_a_rejected_contact_does_not_close_the_account(env):
     assert "nothing new" not in go(book.summary(state))["accounts"][0]["waiting"]
     go(book.qualify(state, people(book, state)["Lee"].id, {"reason": "left"}, "rejected", BY))
     assert go(book.summary(state))["accounts"][0]["waiting"] == "a confirmed contact"
+
+
+# ── ninth review, 23 December 2026 ──
+
+def test_people_come_back_when_an_introduction_falls_through(env):
+    home, book, state, _ = ready(env); sam = people(book, state)["Sam"]
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("DELETE FROM outbox"); c.execute("UPDATE prospects SET status = 'new'")
+    go(book.intro(state, sam.id, "asked", "Dana", "", TODAY, BY)); go(book.before_writing(state))
+    assert go(state.count_writable_prospects()) == 0
+    go(book.intro(state, sam.id, "declined", "Dana", "too busy", "", BY))
+    assert go(state.count_writable_prospects()) == 1
+
+
+def test_a_corrected_address_after_a_bounce_gets_an_email(env):
+    home, book, state, items = ready(env)
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE outbox SET status = CASE step WHEN 1 THEN 'sent' ELSE 'cancelled' END"); c.execute("UPDATE prospects SET status = 'contacted', email_status = 'invalid' WHERE first_name = 'Sam'")
+    a = account(); a["buyers"][0]["email"] = f"s.rivers@{D}"
+    go(book.load(state, [a])); go(verify(state, f"s.rivers@{D}")); go(write_campaign(home, state))
+    assert {i["to_email"] for i in drafts(state)} == {f"s.rivers@{D}"}
+
+
+def test_a_fact_withdrawn_while_the_email_is_written_stops_it(env, monkeypatch):
+    home, book, state = env
+    go(book.load(state, [account()])); go(verify(state, f"sam@{D}")); book = clear(home); approved(book, state)
+    done = []
+    from sellbird.agents.writer import Writer
+    plain = Writer._group_prospects
+    def meanwhile(self, prospects):             # another terminal, after the Writer read its facts
+        if not done:
+            done.append(1)
+            with sqlite3.connect(book.path) as c:
+                c.execute("UPDATE facts SET since = '2026-01-01T00:00:00', gone = '2099-01-01T00:00:00'")
+        return plain(self, prospects)
+    monkeypatch.setattr(Writer, "_group_prospects", meanwhile)
+    go(write_campaign(home, state)); assert done and drafts(state) == []
+    assert people(book, state)["Sam"].status == "new"
+
+
+def test_an_interrupted_setup_leaves_nothing_foreign(tmp_path, monkeypatch):
+    import sellbird.home as h
+    from revenue_engine import isolate
+    src, home = tmp_path / "s", tmp_path / "one"; (src / "skills").mkdir(parents=True); (src / "sellbird").mkdir(); home.mkdir()
+    for f in ("a.md", "b.md"):
+        (src / "skills" / f).write_text("shipped")
+    g = ["git", "-C", str(src), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+    subprocess.run([*g, "init", "-q"], check=True); subprocess.run([*g, "add", "."], check=True); subprocess.run([*g, "commit", "-qm", "x"], check=True)
+    for f in ("a.md", "b.md"):
+        (src / "skills" / f).write_text("another business")
+    monkeypatch.setattr(h, "seed_home", h.seed_home); isolate._seed_only_shipped()
+    real = subprocess.run
+    def stop(cmd, *a, **k):
+        if "show" in cmd:
+            raise KeyboardInterrupt
+        return real(cmd, *a, **k)
+    monkeypatch.setattr(subprocess, "run", stop)
+    with pytest.raises(KeyboardInterrupt):
+        h.seed_home(home, src)
+    assert not [f for f in home.rglob("*") if f.is_file()]
+    monkeypatch.setattr(subprocess, "run", real); h.seed_home(home, src)
+    assert {f.read_text() for f in (home / "skills").iterdir()} == {"shipped"}
+
+
+def test_intel_gives_the_reason_for_someone_still_free(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state)
+    for name, other in (("Sam", "Lee"), ("Lee", "Sam")):
+        with sqlite3.connect(book.path) as c:
+            c.execute("DELETE FROM decisions WHERE gate = 'lead'")
+        go(book.qualify(state, who[name].id, {"reason": "wrong role"}, "rejected", BY)); c_ = build(book, state)[0]["campaign"]
+        assert c_["write_to"][0].startswith(other) and "already a lead" not in c_["why_blocked"]
+
+
+def test_checking_addresses_costs_money_so_it_needs_a_person(env, tmp_path):
+    home, _, state = env
+    f = tmp_path / "p.csv"; f.write_text("email\npat@else.example.com\n")
+    def run(*words):
+        return subprocess.run([str(ROOT / "engine" / "rev"), "esgweise", *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(home.parent)})
+    for words in (["import", str(f)], ["run"]):
+        r = run(*words); assert r.returncode == 1 and "your decision" in r.stdout, (words, r.stdout, r.stderr)
+    r = run("import", str(f), "--no-check"); assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_pilot_covers_every_workspace_there_is():
+    from revenue_engine import pilot
+    text = (ROOT / "engine/revenue_engine/pilot.py").read_text()
+    assert "in VALUE" not in text and len({pilot.value(w) for w in ("esgweise", "riskweise", "training", "newco", "another")}) == 5
+
+
+@pytest.mark.parametrize("key", ["scale", "tiers"])
+def test_a_missing_setting_is_named(env, key):
+    home, *_ = env
+    with pytest.raises(Refused, match=f"no '{key}'"):
+        change(home, lambda s: s.pop(key))

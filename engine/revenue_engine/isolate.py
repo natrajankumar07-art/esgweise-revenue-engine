@@ -50,17 +50,23 @@ def _seed_only_shipped() -> None:
     runs. What it learned about another business, in a new file or an edited
     one, must not come along."""
     import sellbird.home as sellbird_home
-    plain = sellbird_home.seed_home
+    from fnmatch import fnmatch
+    plain, globs = sellbird_home.seed_home, sellbird_home.SEED_GLOBS
 
     def seed_home(home, source):
-        shipped = shipped_files(source)          # before anything is copied
-        made = plain(home, source)
-        if shipped is not None:
-            for f in list(made):
-                if f in shipped:
-                    (Path(home) / f).write_bytes(_git(source, "show", f"HEAD:{f}"))
-                else:
-                    (Path(home) / f).unlink(); made.remove(f)
+        shipped = shipped_files(source)
+        if shipped is None:
+            return plain(home, source)
+        home, made = Path(home), []
+        (home / "data").mkdir(parents=True, exist_ok=True)
+        for f in shipped:                        # each straight from git, so a stop half way leaves nothing foreign
+            to = home / f
+            if to.exists() or to.is_symlink() or not any(fnmatch(f, g) and f.count("/") == g.count("/") for g in globs):
+                continue
+            text = _git(source, "show", f"HEAD:{f}")
+            to.parent.mkdir(parents=True, exist_ok=True)
+            part = to.with_name(to.name + ".part"); part.write_bytes(text); os.replace(part, to)
+            made.append(f)
         return made
     sellbird_home.seed_home = seed_home
 

@@ -1,4 +1,4 @@
-"""An approval nobody can write by hand.
+"""An approval that needs the passphrase.
 
 Sellbird's own "approved" is a word in its database: the dashboard, a command
 or any script can put it there. Here an approval is a signature over the exact
@@ -6,7 +6,12 @@ email. The signing key opens only with the approver's passphrase, which is
 never stored. The gate checks the signature just before each send, so a changed
 email, a changed status or a copied approval doesn't pass.
 
-One approver for all workspaces: workspaces/approver.json."""
+One approver for all workspaces: workspaces/approver.json.
+
+The limit: this stops mistakes, Sellbird's own buttons and ordinary scripts. A
+program that sets out to cheat under the same Mac login could replace that file,
+or this code. Every approval is in `log`, and `approver` asks for a new
+passphrase only when the file is gone, which is a sign someone moved it."""
 from __future__ import annotations
 
 import base64

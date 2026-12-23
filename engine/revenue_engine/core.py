@@ -107,7 +107,7 @@ def load_settings(home) -> dict:
             raise Refused(f"private.yaml may hold only open_questions and primary_sources, not {', '.join(sorted(extra))}")
         for key in more:
             s[key] = (s.get(key) or []) + (more[key] or [])
-    for key in ("workspace", "owner", "currency", "segments", "countries", "roles", "weights", "qualification", "services"):
+    for key in ("workspace", "owner", "currency", "segments", "countries", "roles", "weights", "qualification", "services", "scale", "tiers"):
         if key not in s:
             raise Refused(f"revenue.yaml has no '{key}'")
     for code, c in s["countries"].items():
@@ -403,7 +403,7 @@ class Book:
                         linkedin_url=b.get("linkedin") or "", source="account_research", source_url=b["url"]))
                     people += 1
                 else:           # what the newer file says about them; an address that changed is a guess again
-                    moved = False
+                    moved, old = False, await state.get_prospect(pid)
                     async with state._connect() as db:
                         await db.execute("UPDATE prospects SET title = ?, linkedin_url = COALESCE(NULLIF(?, ''), linkedin_url) WHERE id = ?",
                                          (b["title"], b.get("linkedin") or "", pid))
@@ -414,6 +414,10 @@ class Book:
                         await db.commit()
                     if moved:
                         await self.start_over(state, [pid], "their address changed")
+                    if moved and old.email_status == "invalid" and old.status == "contacted":       # it bounced: nothing ever reached them
+                        async with state._connect() as db:
+                            await db.execute("UPDATE prospects SET status = 'new' WHERE id = ?", (pid,))
+                            await db.commit()
                 buyers.append((pid, cid, b.get("role") or self.role_for(b["title"]), b["url"], str(b["seen_on"]), str(b["as_of"])))
             # The file is the account's whole evidence: what it no longer says is gone, in one step.
             with closing(self._db()) as db, db:
@@ -458,6 +462,15 @@ class Book:
                 else:
                     await db.execute("UPDATE campaigns SET status = 'completed' WHERE id = ?", (i,))
             await db.commit()
+
+    async def withdraw_stale(self, state) -> None:
+        """Drafts written from what changed while they were being written."""
+        for a in self.rows("SELECT company_id FROM accounts"):
+            ids = {p.id for p in await state.get_contacts_for_company(a["company_id"])}
+            old = {i["prospect_id"] for i in await state.get_outbox(status="pending_review", limit=5000)
+                   if i["kind"] == "sequence" and i["prospect_id"] in ids and self.offer_changed(a["company_id"], i).startswith("REJECTED")}
+            if old:
+                await self.start_over(state, sorted(old), "written from an offer or a fact that has changed")
 
     def other_offer(self) -> bool:
         """Whether Sellbird's own offer setting (dashboard, 'Your offer') would put
@@ -833,6 +846,8 @@ class Book:
                 raise Refused("not answered: " + ", ".join(open_))
         await self._stop_sequence(state, rec)
         self.log(prospect_id, "lead", decision, answers, by)
+        if self.account(rec["person"]["company_id"]):
+            await self.sync(state, rec["person"]["company_id"])
 
     @staticmethod
     async def _stop_sequence(state, rec: dict) -> None:
@@ -876,6 +891,7 @@ class Book:
         if status == "introduced":
             await self._stop_sequence(state, rec)
         self.log(prospect_id, "intro", status, got, by)
+        await self.sync(state, rec["person"]["company_id"])         # who may be written to there has changed
         return got
 
     async def later(self, state, prospect_id: str, on: str, why: str, by: str) -> None:

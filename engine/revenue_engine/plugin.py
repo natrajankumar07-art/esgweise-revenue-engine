@@ -339,8 +339,19 @@ def guard_writer() -> None:
     Writer._rev = True
 
     async def run_ours(self):
-        await Book(home()).before_writing(self.state)
-        return await run(self)
+        book = Book(home())
+        await book.before_writing(self.state)
+        told, add = datetime.fromisoformat(now()), self.state.add_campaign
+
+        async def add_dated(campaign):          # dated by when the Writer got its facts, not when it finished
+            campaign.created_at = told
+            return await add(campaign)
+        self.state.add_campaign = add_dated
+        try:
+            return await run(self)
+        finally:
+            del self.state.add_campaign
+            await book.withdraw_stale(self.state)
 
     def one_company_each(self, prospects):
         by = {}

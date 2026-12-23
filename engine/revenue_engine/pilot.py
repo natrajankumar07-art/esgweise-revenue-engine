@@ -22,7 +22,9 @@ from pathlib import Path
 
 STAGES = ("discover", "profile", "match", "prepare", "social", "approve", "follow_up", "reply", "later", "qualify", "handover", "proposal", "won", "report")
 PASS, BY = "pilot only passphrase", "Kumar Natrajan"
-VALUE = {"esgweise": 11000, "riskweise": 22000, "training": 33000}
+def value(ws: str) -> int:
+    """A different invented deal value for each workspace."""
+    return {"esgweise": 11000, "riskweise": 22000, "training": 33000}.get(ws) or 40001 + sum(ord(c) * (n + 7) for n, c in enumerate(ws))
 
 
 def check(ok, what: str) -> None:
@@ -280,9 +282,9 @@ class Stage:
     async def proposal(self):
         sam = await self.person(self.good, "champion")
         await self.refused("a price the founder didn't state", lambda: self.book.deal(self.state, sam.id, "proposal", 1, "", BY))
-        await self.book.deal(self.state, sam.id, "proposal", VALUE[self.ws], "chase in a week", BY, "Scope sent at this fee")
+        await self.book.deal(self.state, sam.id, "proposal", value(self.ws), "chase in a week", BY, "Scope sent at this fee")
         got = await self.book.summary(self.state)
-        check(got["results"]["open_value"] == VALUE[self.ws] and "chase in a week" in got["proposals"][0], f"proposal open at {VALUE[self.ws]:,} with its next step")
+        check(got["results"]["open_value"] == value(self.ws) and "chase in a week" in got["proposals"][0], f"proposal open at {value(self.ws):,} with its next step")
 
     async def won(self):
         sam = await self.person(self.good, "champion")
@@ -291,7 +293,7 @@ class Stage:
 
     async def report(self):
         got = await self.book.summary(self.state)
-        check(got["results"] == {"qualified": 1, "meetings": 1, "open_value": 0, "won_value": VALUE[self.ws]} and not got["proposals"], f"won value {VALUE[self.ws]:,} counted once")
+        check(got["results"] == {"qualified": 1, "meetings": 1, "open_value": 0, "won_value": value(self.ws)} and not got["proposals"], f"won value {value(self.ws):,} counted once")
         paid = [k for k, r in got["by_source"].items() if r["won_value"]]
         check(len(paid) == 1 and paid[0].startswith("campaign: "), "revenue is credited to the campaign that reached them")
         gates = [d["gate"] for d in self.book.rows("SELECT gate FROM decisions ORDER BY id")]
@@ -363,7 +365,7 @@ def leaks(spaces: Path, names: list[str]) -> list[str]:
 def main(argv: list[str]) -> int:
     import yaml
     engine, real, sb = (Path(a).resolve() for a in argv)
-    names, failed = sorted(p.parent.name for p in real.glob("*/revenue.yaml") if p.parent.name in VALUE), []
+    names, failed = sorted(p.parent.name for p in real.glob("*/revenue.yaml")), []
     with tempfile.TemporaryDirectory(prefix="rev-pilot-") as t:
         spaces = Path(t).resolve() / "workspaces"; spaces.mkdir(); (spaces / ".pilot").write_text("")
         for w in names:
@@ -399,7 +401,7 @@ def main(argv: list[str]) -> int:
         failed += found if found != ["not checked, because a stage failed"] else []
         print("  ok  no workspace holds another's companies, people or words" if not found else f"  FAILED  {found}")
         r = subprocess.run([str(engine / "rev"), "all", "report"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(spaces), "SELLBIRD_REPO": str(sb)})
-        good = r.returncode == 0 and all(f"{VALUE[w]:,} AED" in r.stdout for w in names)
+        good = r.returncode == 0 and all(f"{value(w):,} AED" in r.stdout for w in names)
         print(f"  {'ok ' if good else 'FAILED'} one report shows each workspace's own revenue")
         failed += [] if good else ["report: " + (r.stderr.strip() or "a value is missing")]
         print("\n".join(r.stdout.split("## Accounts")[0].splitlines()[2:]))

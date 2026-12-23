@@ -106,7 +106,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
                           if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"] and e not in may_be_over],
             "ask_do_not_state": [e["claim"] for e in ev if e["proof"] == "inferred" or (e in may_be_over and e["proof"] == "verified")],
             "write_to": [f"{b['name']}, {b['title']} ({b['role'].replace('_', ' ')})" for b, p in zip(buyers, people) if b["current"] and not stands[p.id][0]] or NONE,
-            "cold_email": r["cold_contact"], "why_blocked": book.cold_verdict(cid, next((p.id for p in people if book.current(listed[p.id])), "")) or "each person is checked again before sending",
+            "cold_email": r["cold_contact"], "why_blocked": book.cold_verdict(cid, next((p.id for free in (True, False) for p in people if book.current(listed[p.id]) and (not free or not stands[p.id][0])), "")) or "each person is checked again before sending",
         },
     }
     way = {"met": 0, "partly": 1, "unknown": 2, "not met": 3}[checks["route"]["status"]]
