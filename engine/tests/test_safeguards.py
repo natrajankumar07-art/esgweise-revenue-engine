@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from test_intel import SOON, PAST, build, firm, three  # noqa: F401  (three is a fixture)
-from test_workflow import BY, CLIMATE, GHG, ROOT, TODAY, Brain, account, clear, copy_of, env, ev, rev, verify, write_campaign  # noqa: F401
+from test_workflow import BY, CLIMATE, GHG, ROOT, TODAY, Brain, Mailbox, account, clear, copy_of, env, ev, rev, sender, verify, write_campaign  # noqa: F401
 
 from revenue_engine import plugin
 from revenue_engine.core import Book, Refused, load_settings, offer_text
@@ -700,3 +700,159 @@ def test_a_win_needs_a_value_given_here(env):
     go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, "proposal", None, "", BY, "scope")); go(state.set_deal(sam.id, value=50000))
     with pytest.raises(Refused, match="needs its value"):
         go(book.deal(state, sam.id, "won", None, "", BY, "signed"))
+
+
+# ── sixth review, 23 December 2026 ──
+
+def ready(env):
+    """An approved, cleared account whose first emails are written."""
+    home, book, state = env
+    go(book.load(state, [account()])); go(verify(state, f"sam@{D}")); book = clear(home); approved(book, state)
+    go(write_campaign(home, state))
+    return home, book, state, [i for i in go(state.get_outbox()) if i["kind"] == "sequence"]
+
+
+def test_emails_that_must_wait_do_not_block_the_others(env, monkeypatch):
+    home, book, state, items = ready(env)
+    first = next(i for i in items if i["step"] == 1)
+    monkeypatch.setattr(plugin.approval, "problem", lambda b, i, c: ("", "") if i["id"] == first["id"] else ("hold", "waits"))
+    with sqlite3.connect(state.db_path) as c:
+        for n in range(30):
+            c.execute("INSERT INTO prospects (id, first_name, email, email_status, email_verified, status) VALUES (?, 'A', ?, 'verified', 1, 'queued')", (f"w{n}", f"w{n}@w{n}.example.com"))
+            c.execute("INSERT INTO outbox (id, prospect_id, campaign_id, step, to_email, subject, body, send_at, status, kind, provider) VALUES (?,?,?,1,?,'s','b','2025-01-01T00:00:00','approved','sequence','smtp')",
+                      (f"w{n}", f"w{n}", f"c{n}", f"w{n}@w{n}.example.com"))
+        c.execute("UPDATE outbox SET status = 'approved', send_at = '2025-01-02T00:00:00' WHERE id = ?", (first["id"],))
+    box = Mailbox(); s = sender(home, state, box)
+    for _ in range(5):
+        go(s._drain_due())
+    assert [to for to, *_ in box.sent] == [f"sam@{D}"]
+
+
+def test_an_offer_set_in_sellbird_itself_stops_writing_and_sending(env):
+    home, book, state = env
+    go(book.load(state, [account()])); go(verify(state, f"sam@{D}")); book = clear(home); approved(book, state)
+    sam = people(book, state)["Sam"]
+    assert book.cold_verdict(sam.company_id, sam.id) == ""
+    text = (home / "sellbird.yaml").read_text(); line = next(x for x in text.splitlines() if x.strip().startswith("entry:"))
+    (home / "sellbird.local.yaml").write_text(text.replace(line, '    entry: "a FREE FULL AUDIT nobody approved"'))
+    assert "'Your offer'" in book.cold_verdict(sam.company_id, sam.id)
+    go(write_campaign(home, state)); assert go(state.get_outbox()) == []
+    (home / "sellbird.local.yaml").unlink(); go(write_campaign(home, state)); assert go(state.get_outbox())
+
+
+@pytest.mark.parametrize("how", ["offer", "reject"])
+def test_a_cancelled_first_email_is_written_again(env, how):
+    home, book, state, items = ready(env)
+    if how == "offer":
+        s = yaml.safe_load((home / "revenue.yaml").read_text()); s["services"][CLIMATE]["outcome"] = "a different list"
+        s["services"][CLIMATE]["founder_approved"] = offer_text(s["services"][CLIMATE]); (home / "revenue.yaml").write_text(yaml.safe_dump(s))
+        with sqlite3.connect(state.db_path) as c:
+            c.execute("UPDATE campaigns SET created_at = '2026-01-01T00:00:00'")
+    else:
+        go(plugin.approval.reject(book, state, next(i["id"] for i in items if i["step"] == 1), BY))
+    go(write_campaign(home, state)); old = {i["id"] for i in items}
+    now_ = go(state.get_outbox())
+    assert not [i for i in now_ if i["id"] in old and i["status"] in ("pending_review", "approved")]
+    assert [i for i in now_ if i["id"] not in old and i["step"] == 1 and i["status"] == "pending_review"]
+
+
+@pytest.mark.parametrize("words", [["sending", "--", "resume"], ["--", "sending", "resume"], ["social", "--", "approve", "x"], ["social", "--", "on", "x"], ["outbox", "--", "--approve", "x"]])
+def test_a_script_cannot_reword_kumars_decisions(env, words):
+    home, _, state = env
+    go(state.set_setting("sending_paused", "stay paused"))
+    r = subprocess.run([str(ROOT / "engine" / "rev"), "esgweise", *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(home.parent)})
+    assert r.returncode in (1, 2) and ("decision" in r.stdout or "right after" in r.stdout or "passphrase" in r.stdout), r.stdout + r.stderr
+    assert go(state.get_setting("sending_paused")) == "stay paused"
+
+
+def test_someone_sellbird_already_knows_joins_the_account(env):
+    _, book, state = env
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("INSERT INTO prospects (id, first_name, last_name, email, email_status, status, source) VALUES ('imp', 'Sam', 'Rivers', ?, 'verified', 'new', 'import')", (f"sam@{D}",))
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]
+    assert (sam.id, sam.email_status) == ("imp", "verified") and len(people(book, state)) == 2
+    a = account("Second Example", "second.example.com"); a["buyers"] = [{**a["buyers"][0], "email": f"sam@{D}"}]
+    with pytest.raises(Refused, match="changed employer"):
+        go(book.load(state, [a]))
+
+
+def test_an_email_is_stopped_when_its_facts_are_withdrawn(env):
+    home, book, state = env
+    trigger = ev("trigger", "A new rule applies from January.", D); trigger["due"] = SOON
+    a = account(); a["evidence"].append(trigger)
+    go(book.load(state, [a])); go(verify(state, f"sam@{D}")); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    with sqlite3.connect(book.path) as c:
+        if book.rows("SELECT 1 FROM sqlite_master WHERE name = 'facts'"):
+            c.execute("UPDATE facts SET since = '2026-01-01T00:00:00'")
+        c.execute("UPDATE offers SET at = '2026-01-01T00:00:00'")
+    item = {"campaign_id": "", "created_at": "2026-06-01T00:00:00"}
+    assert book.offer_changed(sam.company_id, item) == ""
+    with sqlite3.connect(book.path) as c:                               # out of date before anything is reloaded
+        c.execute("UPDATE evidence SET due = ? WHERE kind = 'trigger'", (PAST,))
+    assert "no longer stands" in book.offer_changed(sam.company_id, item)
+    go(book.load(state, [account()]))
+    assert "no longer stands" in book.offer_changed(sam.company_id, item)
+    assert book.offer_changed(sam.company_id, {"campaign_id": "", "created_at": "2099-01-01T00:00:00"}) == ""
+
+
+def test_an_introduction_counts_after_the_person_leaves_the_file(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state)
+    go(book.intro(state, who["Sam"].id, "introduced", "Dana", "They spoke.", "", BY))
+    a = account(); a["buyers"] = a["buyers"][1:]; go(book.load(state, [a]))
+    assert "a colleague" in book.cold_verdict(who["Lee"].company_id, who["Lee"].id)
+
+
+def test_a_missing_package_is_named(env, monkeypatch):
+    import importlib.util
+    _, book, state = env
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: None if n == "cryptography" else real(n, *a))
+    with pytest.raises(Refused, match="pip install cryptography"):
+        plugin.approval.create(book.home, BY, "long enough phrase")
+    assert "Requires-Dist: cryptography" in (ROOT / "engine/revenue_engine-0.1.dist-info/METADATA").read_text()
+
+
+def test_todo_reads_the_settings_the_sender_reads(env, monkeypatch):
+    home, book, state = env
+    (home / "sellbird.local.yaml").write_text((home / "sellbird.yaml").read_text()); seen = []
+    import sellbird.config as config
+    real = config.load_config
+    monkeypatch.setattr(config, "load_config", lambda p="": seen.append(str(p)) or real(p))
+    go(book.todo(state)); assert seen and all(x.endswith("sellbird.local.yaml") for x in seen)
+
+
+def test_a_website_must_be_one(env):
+    _, book, state = env
+    for bad in ("https://", "unknown", "a b.com", "http://.com"):
+        with pytest.raises(Refused, match="website"):
+            book.check(account(domain=D) | {"domain": bad})
+    for same in (f"{D}:443", f"https://www.{D}/x?utm=1", f"{D}?utm=1", f"{D}#top", f"{D}."):
+        assert book.check(account() | {"domain": same})["domain"] == D
+
+
+def test_a_buyer_listed_twice_is_refused(env):
+    _, book, state = env
+    a = account(); a["buyers"].append({**a["buyers"][1], "first_name": "LEE", "title": "Chief Executive Officer"})
+    with pytest.raises(Refused, match="listed twice"):
+        go(book.load(state, [a]))
+
+
+def test_a_lost_deal_is_not_an_open_proposal(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, "proposal", 1000, "", BY, "scope"))
+    assert go(book.summary(state))["proposals"]
+    go(state.set_stage(sam.id, "lost", by=BY, reason="x", manual=True))
+    assert go(book.summary(state))["proposals"] == []
+
+
+def test_changed_facts_never_restart_someone_already_emailed(env):
+    home, book, state, items = ready(env)
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE outbox SET status = 'sent', sent_at = '2026-06-01T00:00:00' WHERE id = ?", (next(i["id"] for i in items if i["step"] == 1),))
+    a = account(); a["evidence"][1]["claim"] = "The 2025 report says a climate risk plan is finished."
+    go(book.load(state, [a])); go(write_campaign(home, state)); now_ = go(state.get_outbox())
+    assert sorted(i["status"] for i in now_) == sorted(["sent"] + ["cancelled"] * (len(items) - 1))
+    assert people(book, state)["Sam"].status == "queued"

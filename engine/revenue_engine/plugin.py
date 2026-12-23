@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import sys
+from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -17,6 +20,26 @@ PAUSE = "New workspace: cold sending stays off until the launch blockers are cle
 def home() -> Path:
     from sellbird import paths
     return Path(paths.PROJECT_ROOT)
+
+
+async def send_gate(check):
+    """target_gate, and an email that must wait goes to the back of the queue:
+    Sellbird reads only the oldest few, so waiting ones would stop the rest."""
+    from sellbird.send_hooks import Hold
+    try:
+        verdict = await target_gate(check)
+    except Exception:                       # Sellbird holds it too
+        to_the_back(check.item.get("id"))
+        raise
+    if isinstance(verdict, Hold):
+        to_the_back(check.item.get("id"))
+    return verdict
+
+
+def to_the_back(outbox_id) -> None:
+    at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    with closing(sqlite3.connect(home() / "data" / "sellbird.db", timeout=20)) as db, db:
+        db.execute("UPDATE outbox SET send_at = ? WHERE id = ? AND COALESCE(send_at, '') < ?", (at, outbox_id, at))
 
 
 async def target_gate(check):
@@ -150,8 +173,10 @@ async def run(args) -> None:
         items = [i for i in await approval.waiting(book, state, cfg) if args.id in ("", i["id"])]
         yes = []
         for n, i in enumerate(items, 1):
+            if (await state.get_outbox_item(i["id"]))["status"] not in ("pending_review", "approved"):
+                continue                        # went with an email rejected a moment ago
             print(f"\n  {n} of {len(items)}   {i['id']}   {i['kind']}, step {i['step']}\n  To: {i['to_email']}\n  Subject: {i['subject']}\n\n{i['body']}\n" + (f"\n{approval.footer(cfg)}\n" if i["kind"] == "sequence" else ""))
-            a = input("  a = approve, r = reject for good, Enter = later: ").strip().lower()
+            a = input("  a = approve, r = reject this email, Enter = later: ").strip().lower()
             if a == "a":
                 yes.append(i)
             elif a == "r":
@@ -207,6 +232,8 @@ async def run(args) -> None:
         p = await _pick_person(book, state, args.person)
         if p.status == "opted_out" or book.opted_out(book.domain({"company_id": p.company_id}), p.email, p.first_name, p.last_name):
             raise Refused("this person opted out")
+        if book.other_offer():
+            raise Refused("'Your offer' in Sellbird's settings holds an offer the founder has not approved. Put back the text from sellbird.yaml")
         await book.sync(state, p.company_id); p = await state.get_prospect(p.id)        # today's facts and offer
         from sellbird.agents.writer import Writer, _names, load_email_rules
         from sellbird.brain import Brain
@@ -323,5 +350,5 @@ def install(registry):
     _config_guard()
     approval.close_other_ways(lambda: home())
     guard_writer()
-    registry.add_send_rule("revenue.target", target_gate)
+    registry.add_send_rule("revenue.target", send_gate)
     registry.add_cli_command("revenue", configure, help="Accounts, gates and attribution for this workspace")

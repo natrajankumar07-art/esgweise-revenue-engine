@@ -22,6 +22,12 @@ MIN_PASSPHRASE = 12
 ONE_WAY = "Approve emails with:  ./rev {} approve   (it asks for your passphrase)"
 
 
+def _need_cryptography() -> None:
+    import importlib.util
+    if importlib.util.find_spec("cryptography") is None:
+        raise Refused("approvals need one more package. In the Sellbird folder run:  .venv/bin/pip install cryptography")
+
+
 def _file(home) -> Path:
     return Path(home).parent / "approver.json"
 
@@ -32,6 +38,7 @@ def approver(home) -> dict | None:
 
 
 def create(home, name: str, passphrase: str) -> None:
+    _need_cryptography()
     from cryptography.hazmat.primitives import serialization as ser
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     if len(passphrase) < MIN_PASSPHRASE:
@@ -51,6 +58,7 @@ def create(home, name: str, passphrase: str) -> None:
 
 
 def _unlock(home, passphrase: str):
+    _need_cryptography()
     from cryptography.hazmat.primitives import serialization as ser
     who = approver(home)
     if who is None:
@@ -80,6 +88,7 @@ def _history(book, outbox_id) -> list[dict]:
 
 def problem(book, item: dict, config) -> tuple[str, str]:
     """('', '') when this exact email has a live approval, else (cancel|hold, why)."""
+    _need_cryptography()
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     owner, past = book.settings["owner"], _history(book, item.get("id"))
@@ -140,6 +149,8 @@ async def reject(book, state, outbox_id: str, by: str) -> int:
         book.write("UPDATE decisions SET detail = json_remove(detail, '$.signature') WHERE gate='approval' "
                    "AND json_extract(detail, '$.outbox_id') = ?", (outbox_id,))
         book.log(item["prospect_id"], "approval", "rejected", {"outbox_id": outbox_id, "to": item["to_email"], "subject": item["subject"]}, by)
+        if item["kind"] == "sequence" and item["step"] == 1:        # its follow-ups go too, and a new one may be written
+            await book.start_over(state, [item["prospect_id"]], "the first email was rejected")
     return n
 
 

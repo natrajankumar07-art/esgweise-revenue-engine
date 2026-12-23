@@ -35,6 +35,8 @@ A cold email leaves only when all of these are true: you approved the account, y
 **How `intel` orders accounts:** first the call (qualified, research first, weak fit, no evidenced need, rejected), then timing (someone buying now, a date ahead, nothing known, a date that passed), then whether someone can introduce us, then fit. *Qualified* needs all of: a need the company states itself in a primary source, tier A or B, a current buyer in a required role, and nobody already doing the work. A stated plan with a `due` date stops counting 30 days before it ends. In Corporate Training a plan with no end date is never *qualified*. A buying signal with no date counts for 90 days. Anyone who opted out, in any workspace, is left out, and a company that did is *do not contact*. Anything missing is listed as not known and never counts in the account's favour.
 
 Settings: `workspaces/NAME/revenue.yaml` (ICP, services and offers, ranking, countries, criteria), `sellbird.yaml` (sender, offer), `.env` (this workspace's keys only).
+On a new Mac, install Sellbird, then run `.venv/bin/pip install cryptography` in its folder: approvals are signed with it.
+
 A new workspace is a new folder in `workspaces/` with its own `revenue.yaml` and `sellbird.yaml`, then `./rev NAME init`.
 
 Tests: `engine/tests/test_workflow.py`. Run them after every Sellbird upgrade. One fails if Sellbird adds a key we don't isolate.

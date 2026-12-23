@@ -21,7 +21,11 @@ export SELLBIRD_HOME="${REV_WORKSPACES:-$HERE/../workspaces}/$WS"
 SELLBIRD_HOME="$(cd "$SELLBIRD_HOME" && pwd)"
 export PYTHONPATH="$HERE"
 cd "$SELLBIRD_HOME"
-case "$CMD $*" in
+# What Sellbird will read: it drops '--', so 'sending -- resume' is 'sending resume'.
+[[ "$CMD" != -* ]] || { echo "Put the command right after the workspace name."; exit 2; }
+WORDS="$CMD"; for a in "$@"; do [[ "$a" == -* ]] || WORDS="$WORDS $a"; done
+case "$CMD $*" in "outbox "*--app*) WORDS="outbox --app" ;; esac
+case "$WORDS" in
   connect*|autostart*|install*|setup*|train*)
     echo "Not available inside a workspace: '$CMD' would start Sellbird later without this workspace's gates, or replace its settings."; exit 2 ;;
   "outbox "*--app*)
