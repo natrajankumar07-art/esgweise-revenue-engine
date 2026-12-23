@@ -389,7 +389,7 @@ def test_no_cold_email_to_someone_we_already_talk_to(env, how):
 
 def test_a_buyer_parked_for_lack_of_facts_comes_back_with_them(env):
     _, book, state = env
-    go(book.load(state, [account()]))
+    go(book.load(state, [account()])); approved(book, state)
     with sqlite3.connect(state.db_path) as c:
         c.execute("UPDATE prospects SET status = CASE first_name WHEN 'Sam' THEN 'no_tip' ELSE 'contacted' END")
     go(book.load(state, [account()])); who = people(book, state)
@@ -404,6 +404,8 @@ def test_setting_up_takes_only_files_sellbird_ships(tmp_path):
     for f in ("revenue.yaml", "sellbird.yaml"):
         (home / f).write_text(copy_of(f, "one"))
     subprocess.run(["git", "init", "-q", str(src)], check=True); subprocess.run(["git", "-C", str(src), "add", "skills/shipped.md"], check=True)
+    (src / "sellbird").mkdir(); subprocess.run(["git", "-C", str(src), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "x"], check=True)
+    (src / "skills" / "shipped.md").write_text("edited for another business")
     def start():
         code = f"import sys, pathlib, sellbird.home as h; h.bundled_defaults = lambda: pathlib.Path({str(src)!r}); from sellbird import cli; sys.argv = ['sellbird', 'revenue', 'init']; cli.main()"
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=home, env={**os.environ, "SELLBIRD_HOME": str(home), "PYTHONPATH": str(ROOT / "engine")})
@@ -411,6 +413,7 @@ def test_setting_up_takes_only_files_sellbird_ships(tmp_path):
     assert not (home / "skills").exists() and "nothing was copied" in r.stdout + r.stderr or "Could not prepare" in r.stderr
     (src / "HEAD").rename(src / ".git" / "HEAD"); r = start()
     assert r.returncode == 0 and [f.name for f in (home / "skills").iterdir()] == ["shipped.md"], r.stderr
+    assert (home / "skills" / "shipped.md").read_text() == "shipped.md"
 
 
 def test_every_target_country_has_official_sources(three):
@@ -856,3 +859,110 @@ def test_changed_facts_never_restart_someone_already_emailed(env):
     go(book.load(state, [a])); go(write_campaign(home, state)); now_ = go(state.get_outbox())
     assert sorted(i["status"] for i in now_) == sorted(["sent"] + ["cancelled"] * (len(items) - 1))
     assert people(book, state)["Sam"].status == "queued"
+
+
+# ── seventh review, 23 December 2026 ──
+
+def drafts(state):
+    return [i for i in go(state.get_outbox()) if i["kind"] == "sequence" and i["status"] in ("pending_review", "approved")]
+
+
+@pytest.mark.parametrize("how", ["introduced", "rejected lead", "later"])
+def test_nobody_we_already_talk_to_gets_a_new_cold_email(env, how):
+    home, book, state, _ = ready(env); sam = people(book, state)["Sam"]
+    if how == "introduced":
+        go(book.intro(state, sam.id, "introduced", "Dana", "They spoke.", "", BY))
+    elif how == "later":
+        go(book.later(state, sam.id, SOON, "budget", BY))
+    else:
+        go(book.qualify(state, sam.id, {"reason": "too small"}, "rejected", BY))
+    go(write_campaign(home, state)); go(write_campaign(home, state))
+    assert drafts(state) == []
+
+
+def test_a_corrected_address_gets_a_new_email(env):
+    home, book, state, items = ready(env)
+    a = account(); a["buyers"][0]["email"] = f"s.rivers@{D}"
+    go(book.load(state, [a])); assert drafts(state) == []
+    go(verify(state, f"s.rivers@{D}")); go(write_campaign(home, state))
+    assert drafts(state) and {i["to_email"] for i in drafts(state)} == {f"s.rivers@{D}"}
+
+
+def test_a_do_not_contact_list_counts_before_its_workspace_ever_ran(env):
+    home, book, _ = env
+    new = home.parent / "riskweise"; new.mkdir()
+    for f in ("revenue.yaml", "sellbird.yaml"):
+        (new / f).write_text((ROOT / "workspaces" / "riskweise" / f).read_text())
+    assert book.opted_out(D) == ""
+    from revenue_engine.isolate import _config_guard
+    _config_guard(); s = yaml.safe_load((new / "sellbird.yaml").read_text())
+    s.setdefault("compliance", {})["do_not_contact"] = [D]; (new / "sellbird.local.yaml").write_text(yaml.safe_dump(s))
+    from sellbird.config import do_not_contact_from_file
+    assert do_not_contact_from_file(new / "sellbird.local.yaml") == [D]
+    assert book.opted_out(D) == "riskweise"
+
+
+def test_only_harmless_commands_run_without_a_person(env):
+    home, _, state = env
+    go(state.add_suppression("domain", "shut.example.com", "manual", source="cli"))
+    one = go(state.list_suppressions(limit=5))[0]["id"]
+    def run(*words):
+        return subprocess.run([str(ROOT / "engine" / "rev"), "esgweise", *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(home.parent)})
+    for words in (["suppressions", "remove", str(one)], ["suppressions", "--", "remove", str(one)], ["signals", "--confirm", "all"], ["discover"], ["discover", "--provider", "serper"],
+                  ["dashboard"], ["dashboard", "--url"], ["gmail", "auth"], ["something-new"]):
+        r = run(*words); assert r.returncode == 1 and "your decision" in r.stdout, (words, r.stdout, r.stderr)
+    assert go(state.list_suppressions(limit=5))
+    for words in (["suppressions"], ["sending"], ["status"], ["signals"], ["sending", "pause"]):
+        r = run(*words); assert r.returncode == 0, (words, r.stdout, r.stderr)
+
+
+def test_people_nobody_may_write_to_do_not_stop_the_search_for_companies(env):
+    home, book, state, _ = ready(env)
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("INSERT INTO prospects (id, first_name, email, email_status, email_verified, status) VALUES ('pat', 'Pat', 'pat@else.example.com', 'verified', 1, 'new')")
+    go(write_campaign(home, state))
+    assert go(state.count_writable_prospects()) == 0
+
+
+def test_a_corrected_profile_reaches_the_writer(env):
+    home, book, state, _ = ready(env)
+    a = account(); a["evidence"][0]["claim"] = "Runs car parks."
+    go(book.load(state, [a])); assert drafts(state) == []
+    sam = people(book, state)["Sam"]
+    assert go(state.get_company(sam.company_id)).description == "Runs car parks."
+    brain = go(write_campaign(home, state)); assert any("Runs car parks." in p for p in brain.prompts) and not any("toll roads" in p for p in brain.prompts)
+
+
+def test_a_rejected_first_email_leaves_no_draft_campaign_behind(env):
+    home, book, state, _ = ready(env); sam = people(book, state)["Sam"]
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE campaigns SET status = 'draft'")
+    go(plugin.approval.reject(book, state, next(i["id"] for i in drafts(state) if i["step"] == 1), BY))
+    assert not [c for c in go(state.get_campaigns_by_status("draft")) if sam.id in c.prospect_ids]
+
+
+def test_sellbird_from_a_zip_brings_nothing(tmp_path):
+    from revenue_engine.isolate import shipped_files
+    (tmp_path / "sellbird").mkdir()
+    with pytest.raises(RuntimeError, match="git clone"):
+        shipped_files(tmp_path)
+
+
+def test_rejecting_a_target_withdraws_its_drafts(env):
+    home, book, state, _ = ready(env); cid = people(book, state)["Sam"].company_id
+    assert drafts(state)
+    go(book.decide_target(state, cid, "rejected", "conflict", BY)); assert drafts(state) == []
+    go(write_campaign(home, state)); assert drafts(state) == []
+    go(book.decide_target(state, cid, "approved", "cleared", BY)); go(write_campaign(home, state)); assert drafts(state)
+
+
+def test_a_value_on_a_lost_deal_is_never_revenue(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, "lost", 50000, "", BY))
+    assert book.agreed_value(sam.id) == 0
+    with pytest.raises(Refused, match="needs its value"):
+        go(book.deal(state, sam.id, "won", None, "", BY, "Signed"))
+    with pytest.raises(Refused, match="above 0"):
+        go(book.deal(state, sam.id, "lost", -5, "", BY))

@@ -21,17 +21,20 @@ export SELLBIRD_HOME="${REV_WORKSPACES:-$HERE/../workspaces}/$WS"
 SELLBIRD_HOME="$(cd "$SELLBIRD_HOME" && pwd)"
 export PYTHONPATH="$HERE"
 cd "$SELLBIRD_HOME"
-# What Sellbird will read: it drops '--', so 'sending -- resume' is 'sending resume'.
+# Sellbird drops '--', so 'sending -- resume' is 'sending resume'.
 [[ "$CMD" != -* ]] || { echo "Put the command right after the workspace name."; exit 2; }
-WORDS="$CMD"; for a in "$@"; do [[ "$a" == -* ]] || WORDS="$WORDS $a"; done
-case "$CMD $*" in "outbox "*--app*) WORDS="outbox --app" ;; esac
+WORDS="$CMD"; for a in "$@"; do [ "$a" = -- ] || WORDS="$WORDS $a"; done
 case "$WORDS" in
   connect*|autostart*|install*|setup*|train*)
     echo "Not available inside a workspace: '$CMD' would start Sellbird later without this workspace's gates, or replace its settings."; exit 2 ;;
   "outbox "*--app*)
     echo "Approve emails with:  ./rev $WS approve   (it asks for your passphrase)"; exit 1 ;;
-  "sending resume"*|"social approve"*|"social on"*)
-    # Kumar's decisions: typed at a terminal, never by a script or an agent.
+  # The add-on's own commands ask for you where it matters.
+  todo|approve|approve\ *|reject\ *|approver|candidates*|post*|later\ *|intro*|init|load\ *|rank|intel*|target\ *|draft\ *|qualify\ *|founder\ *|meeting\ *|deal\ *|report*|summary|brief\ *|log) ;;
+  # Sellbird commands that decide, spend and reveal nothing.
+  run|status|"status --check"|usage|companies*|export*|"import "*|warmup*|recommended|leads|"leads add "*|mentions|signals|sending|"sending pause"|"sending status"|\
+  suppressions|"suppressions list"|"suppressions add "*|social|"social list"|"social skip "*|"social off "*|outbox|"outbox --reject "*|"discover --providers"|"discover --estimate") ;;
+  *)  # Everything else is Kumar's: typed at a terminal, never by a script or an agent.
     [ -t 0 ] && [ -t 1 ] || { echo "This is your decision: run it yourself in a terminal."; exit 1; } ;;
 esac
 case "$CMD" in

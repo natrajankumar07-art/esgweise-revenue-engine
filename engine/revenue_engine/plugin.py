@@ -123,7 +123,10 @@ async def run(args) -> None:
     s, owner = book.settings, book.settings["owner"]
     if args.do == "init":
         from sellbird.home import bundled_defaults, seed_home
-        made = seed_home(home(), bundled_defaults())         # only what Sellbird ships: see isolate.py
+        try:
+            made = seed_home(home(), bundled_defaults())         # only what Sellbird ships: see isolate.py
+        except RuntimeError as e:
+            raise Refused(str(e)) from None
         env = home() / ".env"
         if not env.exists():
             env.write_text("# Keys for this workspace only. See .env.example for the names.\n"); env.chmod(0o600)

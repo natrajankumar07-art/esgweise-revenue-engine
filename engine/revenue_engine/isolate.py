@@ -6,6 +6,7 @@ mailbox to another, so both are closed here."""
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 # In sellbird.yaml, on `persona:`. Plain `sellbird` can't read it and stops
@@ -29,28 +30,37 @@ def _config_guard() -> None:
         dumper.add_representer(RevOnly, lambda d, data: d.represent_mapping(TAG, data))
 
 
-def shipped_files(source) -> list[str] | None:
-    """What Sellbird itself ships, when its files come from a checkout (None = an installed package, all shipped)."""
-    import subprocess
-    if source is None or not (Path(source) / ".git").exists():
-        return None
-    got = subprocess.run(["git", "-C", str(source), "ls-files"], capture_output=True, text=True)
+def _git(source: Path, *args) -> bytes:
+    got = subprocess.run(["git", "-C", str(source), *args], capture_output=True)
     if got.returncode:
-        raise RuntimeError(f"git can't list Sellbird's own files, so nothing was copied: {got.stderr.strip()[:200]}")
-    return got.stdout.splitlines()
+        raise RuntimeError("git can't say which files Sellbird ships, so nothing was copied. Get Sellbird with git clone, not as a ZIP: "
+                           + got.stderr.decode(errors="replace").strip()[:200])
+    return got.stdout
+
+
+def shipped_files(source) -> list[str] | None:
+    """The files Sellbird ships. None: an installed package, which nobody trains."""
+    if source is None or not (Path(source) / "sellbird").is_dir():
+        return None
+    return _git(source, "ls-tree", "-r", "--name-only", "HEAD").decode().splitlines()
 
 
 def _seed_only_shipped() -> None:
     """Sellbird copies its default files into a workspace before any command
-    runs. What it learned about another business must not come along."""
+    runs. What it learned about another business, in a new file or an edited
+    one, must not come along."""
     import sellbird.home as sellbird_home
     plain = sellbird_home.seed_home
 
     def seed_home(home, source):
         shipped = shipped_files(source)          # before anything is copied
         made = plain(home, source)
-        for f in [f for f in made if shipped is not None and f not in shipped]:
-            (Path(home) / f).unlink(); made.remove(f)
+        if shipped is not None:
+            for f in list(made):
+                if f in shipped:
+                    (Path(home) / f).write_bytes(_git(source, "show", f"HEAD:{f}"))
+                else:
+                    (Path(home) / f).unlink(); made.remove(f)
         return made
     sellbird_home.seed_home = seed_home
 

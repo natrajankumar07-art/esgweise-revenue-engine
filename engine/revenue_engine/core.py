@@ -378,6 +378,10 @@ class Book:
                 description=" ".join(facts)[:1000], industry=a["segment"],
                 location=self.settings["countries"][a["country"]]["name"],
                 source="account_research", source_url=a["evidence"][0]["url"]))
+            async with state._connect() as db:           # Sellbird keeps what it saved first
+                await db.execute("UPDATE companies SET description = ?, industry = ?, location = ? WHERE id = ?",
+                                 (" ".join(facts)[:1000], a["segment"], self.settings["countries"][a["country"]]["name"], cid))
+                await db.commit()
             self.write("INSERT INTO accounts (company_id, name, country, segment, workspace) VALUES (?,?,?,?,?) "
                        "ON CONFLICT(company_id) DO UPDATE SET country=excluded.country, segment=excluded.segment, workspace=excluded.workspace",
                        (cid, a["name"], a["country"], a["segment"], self.settings["slug"]))
@@ -396,13 +400,17 @@ class Book:
                         linkedin_url=b.get("linkedin") or "", source="account_research", source_url=b["url"]))
                     people += 1
                 else:           # what the newer file says about them; an address that changed is a guess again
+                    moved = False
                     async with state._connect() as db:
                         await db.execute("UPDATE prospects SET title = ?, linkedin_url = COALESCE(NULLIF(?, ''), linkedin_url) WHERE id = ?",
                                          (b["title"], b.get("linkedin") or "", pid))
                         if b.get("email"):
-                            await db.execute("UPDATE prospects SET email = ?, email_status = 'guess', email_verified = 0 WHERE id = ? AND lower(COALESCE(email, '')) != lower(?)",
+                            cur = await db.execute("UPDATE prospects SET email = ?, email_status = 'guess', email_verified = 0 WHERE id = ? AND lower(COALESCE(email, '')) != lower(?)",
                                              (b["email"], pid, b["email"]))
+                            moved = cur.rowcount > 0
                         await db.commit()
+                    if moved:
+                        await self.start_over(state, [pid], "their address changed")
                 buyers.append((pid, cid, b.get("role") or self.role_for(b["title"]), b["url"], str(b["seen_on"]), str(b["as_of"])))
             # The file is the account's whole evidence: what it no longer says is gone, in one step.
             with closing(self._db()) as db, db:
@@ -437,6 +445,13 @@ class Book:
                              f"AND status IN ('pending_review', 'approved') AND prospect_id IN ({ids})", (why, *people))
             await db.execute(f"UPDATE prospects SET status = 'new' WHERE status = 'queued' AND id IN ({ids}) AND NOT EXISTS "
                              "(SELECT 1 FROM outbox o WHERE o.prospect_id = prospects.id AND o.status IN ('sent', 'sending'))", people)
+            async with db.execute("SELECT id, prospect_ids_json FROM campaigns WHERE status = 'draft'") as cur:     # or its follow-ups come back
+                drafts = [(i, json.loads(who or "[]")) for i, who in await cur.fetchall()]
+            for i, who in drafts:
+                if left := [x for x in who if x not in people]:
+                    await db.execute("UPDATE campaigns SET prospect_ids_json = ? WHERE id = ?", (json.dumps(left), i))
+                else:
+                    await db.execute("UPDATE campaigns SET status = 'completed' WHERE id = ?", (i,))
             await db.commit()
 
     def other_offer(self) -> bool:
@@ -457,6 +472,9 @@ class Book:
         return [("" if self.may_state(acc, e) else "NOT CONFIRMED, only ask about it, never state it: ") + f"{e['claim']} (source: {e['source_url']})"
                 for e in self.evidence(acc["company_id"]) if e["kind"] in ("stated_need", "observed_gap", "trigger")]
 
+    def _profile(self, company_id: str) -> list[str]:
+        return [f"About them: {e['claim']}" for e in self.evidence(company_id) if e["kind"] == "profile"]
+
     def _note_facts(self, company_id: str, facts: list[str]) -> bool:
         """Remember what the Writer was told and since when. True when something
         it was told no longer stands."""
@@ -473,7 +491,7 @@ class Book:
         is a listed buyer (min_write_score: 1)."""
         acc, score, offer = self.account(company_id), self.score(company_id), self.offer(company_id)
         facts = self._facts(acc)
-        stale = self._note_facts(company_id, facts)
+        stale = self._note_facts(company_id, facts + self._profile(company_id))
         if offer and self._matched(company_id)[:2] != self._offer_words(offer):
             stale = stale or bool(self._matched(company_id)[2])
             self.write("INSERT OR REPLACE INTO offers (company_id, service, offer, at) VALUES (?,?,?,?)", (company_id, *self._offer_words(offer), now()))
@@ -486,10 +504,10 @@ class Book:
         listed = {b["prospect_id"] for b in self.rows("SELECT prospect_id FROM buyers WHERE company_id=?", (company_id,))}
         async with state._connect() as db:
             for p in await state.get_contacts_for_company(company_id):
-                write = p.id in listed and not self.waiting_until(p.id) and not self.opted_out(self.domain(acc), p.email, p.first_name, p.last_name)
+                write = p.id in listed and not self.decision(p.id, "later") and not self._warm(company_id, p.id) and not self.opted_out(self.domain(acc), p.email, p.first_name, p.last_name)
                 await db.execute("UPDATE prospects SET personalization_notes = ?, score = ? WHERE id = ?",
                                  (" | ".join(facts), value if write else 0, p.id))
-                if facts and p.id in listed:       # Sellbird parked them when there was nothing to say
+                if facts and value and write:       # parked while nobody could write to them
                     await db.execute("UPDATE prospects SET status = 'new' WHERE id = ? AND status = 'no_tip'", (p.id,))
             await db.commit()
 
@@ -522,7 +540,7 @@ class Book:
         made = str((made and made[0]) or item.get("created_at") or "").replace(" ", "T")
         if made[:19] < got[2]:
             return "REJECTED: this was written for an earlier offer; write a new one"
-        still = self._facts(self.account(company_id))
+        still = self._facts(self.account(company_id)) + self._profile(company_id)
         if any(f["gone"] > made[:19] or (not f["gone"] and f["claim"] not in still) for f in
                self.rows("SELECT * FROM facts WHERE company_id = ? AND since <= ?", (company_id, made[:19]))):
             return "REJECTED: a fact this was written from no longer stands; write a new one"
@@ -538,6 +556,9 @@ class Book:
             await db.commit()
         for a in self.rows("SELECT company_id FROM accounts"):
             await self.sync(state, a["company_id"])
+        async with state._connect() as db:      # or Sellbird sees work for the Writer every cycle and never looks for companies
+            await db.execute("UPDATE prospects SET status = 'no_tip' WHERE status = 'new' AND COALESCE(score, 0) < 1")
+            await db.commit()
 
     # ── ranking: fit, intent and buyers are three separate answers ──
 
@@ -638,6 +659,8 @@ class Book:
         self.write("UPDATE accounts SET target=?, target_reason=?, target_by=?, target_at=? WHERE company_id=?",
                    (decision, reason.strip(), by, now(), company_id))
         self.log(company_id, "target", decision, {"reason": reason.strip()}, by)
+        if decision == "rejected":
+            await self.start_over(state, [p.id for p in await state.get_contacts_for_company(company_id)], "the account was rejected as a target")
         await self.sync(state, company_id)
 
     def cold_verdict(self, company_id: str, prospect_id: str = "") -> str:
@@ -662,6 +685,16 @@ class Book:
             return f"the founder has not approved the offer for {offer['service']}"
         if self.other_offer():
             return "'Your offer' in Sellbird's settings holds an offer the founder has not approved. Put back the text from sellbird.yaml"
+        if warm := self._warm(company_id, prospect_id):
+            return warm
+        got = self.rows("SELECT * FROM buyers WHERE prospect_id=?", (prospect_id,))
+        if not got or not self.current(got[0]):
+            return "this person's job is not confirmed as current; check it and load the account again"
+        return ""
+
+    def _warm(self, company_id: str, prospect_id: str) -> str:
+        """Why a cold email would be wrong for someone we already talk to, or
+        for their colleague ('' = nothing going on)."""
         lead, met = self.decision(prospect_id, "lead"), self.intro_of(prospect_id)
         if day := self.waiting_until(prospect_id):
             return f"this person asked us to come back on {day}"
@@ -675,9 +708,6 @@ class Book:
             i, l = self.intro_of(other), self.decision(other, "lead")
             if (l and l["decision"] == "qualified") or (not l and i and i["decision"] in ("asked", "agreed", "introduced")):
                 return "a colleague is already a lead or being introduced, so no cold email to this company"
-        got = self.rows("SELECT * FROM buyers WHERE prospect_id=?", (prospect_id,))
-        if not got or not self.current(got[0]):
-            return "this person's job is not confirmed as current; check it and load the account again"
         return ""
 
     def opted_out(self, domain: str, email: str = "", first: str = "", last: str = "") -> str:
@@ -690,14 +720,15 @@ class Book:
         _config_guard()
         domain, email = _site(domain), (email or "").strip().lower()
         covers = sorted({*_parents(domain), *(_parents(email.rpartition("@")[2]) if email else [])})
-        for db_file in sorted(self.home.parent.glob("*/data/sellbird.db")):
-            if not (db_file.parents[1] / "revenue.yaml").is_file():
-                continue
+        for settings in sorted(self.home.parent.glob("*/revenue.yaml")):
+            db_file = settings.parent / "data" / "sellbird.db"
             for name in ("sellbird.yaml", "sellbird.local.yaml"):
                 f = db_file.parents[1] / name
                 never = do_not_contact_from_file(f) if f.is_file() else []
                 if never and any(do_not_contact_match(x, never) for x in (f"x@{domain}", email) if x):
                     return db_file.parents[1].name
+            if not db_file.is_file():           # its own list counts before its first run
+                continue
             with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=20)) as db:
                 if db.execute(f"SELECT 1 FROM suppressions WHERE reason != 'bounced' AND ((kind = 'domain' AND lower(value) IN ({','.join('?' * len(covers))})) "
                               "OR (kind = 'address' AND lower(value) = ?))", (*covers, email)).fetchone():
@@ -940,6 +971,8 @@ class Book:
         rec = await state.person_record(prospect_id)
         if rec is None:
             raise Refused("no such person")
+        if value is not None and value < 1:
+            raise Refused("give the value as a whole number above 0, or leave it out")
         if stage != "lost":
             if not self.accepted(prospect_id):
                 raise Refused("the founder has not accepted this lead, or it is no longer qualified")
@@ -947,8 +980,6 @@ class Book:
                 raise Refused("scope and price are the founder's: give --founder-said with their words")
             if not rec["meetings"]:
                 raise Refused("no meeting is recorded, so there is no opportunity yet")
-            if value is not None and value < 1:
-                raise Refused("give the value as a whole number above 0, or leave it out")
             if stage == "won" and not (value or self.agreed_value(prospect_id)):
                 raise Refused("a win needs its value, as the founder states it")
         self.log(prospect_id, "commercial", stage, {"value": value, "founder_said": founder_said.strip(), "next": next_step}, by)
@@ -1125,7 +1156,7 @@ class Book:
 
     def agreed_value(self, prospect_id: str) -> int:
         """The last value recorded through `deal`, with the founder's words."""
-        got = self.rows("SELECT detail FROM decisions WHERE prospect_id = ? AND gate = 'commercial' ORDER BY id DESC", (prospect_id,))
+        got = self.rows("SELECT detail FROM decisions WHERE prospect_id = ? AND gate = 'commercial' AND decision IN ('proposal', 'won') ORDER BY id DESC", (prospect_id,))
         return next((v for r in got if (v := json.loads(r["detail"]).get("value")) is not None), 0)
 
     async def report(self, state) -> dict:
