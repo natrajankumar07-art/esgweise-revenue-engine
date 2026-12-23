@@ -20,6 +20,8 @@ Observed in its README, configuration and pipeline documentation:
 
 Reuse approach: adopt working modules/adapters where their interfaces fit; do not fork or copy the whole dashboard/application as a parallel system without a demonstrated need. First build and test a small adapter boundary around workspace-scoped account/prospect/campaign data.
 
+In use: `engine/` is an add-on that Sellbird loads. No Sellbird file is copied into this repository. Because the add-on runs inside Sellbird, take advice on AGPL terms before giving it to anyone else or offering it over a network.
+
 License: upstream carries GNU AGPL-3.0. Preserve LICENSE, copyright and notices for any copied/modified code. Review AGPL obligations, including network interaction obligations, before distributing or operating modified software as a service. Keep provenance of imported files.
 
 ## LinkedIn Skills
@@ -34,6 +36,8 @@ Observed in its root skill catalog and file layout:
 - Individual skill folders include their own `SKILL.md` references.
 
 Reuse approach: integrate relevant skills as engagement-preparation workflows, starting with content planning, post drafting, comment/reply drafting and audit. Maintain draft-only operation; do not enable publishing or scraping by simply copying the package.
+
+In use: nothing copied. Its skills run separately for drafting.
 
 License: upstream carries MIT. Preserve copyright and license notices in substantial copies.
 

@@ -1,0 +1,52 @@
+# Riskweise workspace. Sender identity and offer wording still need the founder's approval.
+persona: !start-this-workspace-with-rev
+  name: "Kumar"
+  company: "Trainingweise"
+  role: "Consultant coordinating introductions for Riskweise, its sister practice in Dubai"
+  email: ""                       # not decided: founder decides
+  linkedin: ""
+  tone: "plain, courteous, specific"
+product:
+  name: "Riskweise"
+  description: "Dubai financial risk advisory practice for banks and finance companies in the GCC: IFRS 9, ICAAP, stress testing, model validation, internal audit, AML and IFRS 18. Delivers editable Excel models."
+  pricing: "Never state or hint at a price. The founder sets scope and fee."
+  key_benefits:
+    - "Models the team can open, change and explain"
+    - "Independent checks of models it did not build"
+    - "Work sized for small risk and finance teams"
+  objection_responses:
+    "we already have an adviser": "Understood. I won't press. If the scope changes later, a reply here reaches me."
+    "how much does it cost": "The founder sets scope and fee after a short call. I can ask about availability."
+  offer:
+    primary: "Risk and finance advisory, scoped by the founder"
+    entry: "the help named under 'Offer to make in this email' in the research notes, as a question they can answer yes or no"
+    goal: "get_reply"
+    booking_method: "ask_preference"   # times are confirmed only after the founder accepts
+    meeting_duration: "30 minutes"
+    meeting_owner: "the founder"
+icp:
+  industries: ["Finance company", "Bank"]
+  company_size: "any size that fits the segments in revenue.yaml"
+  titles: ["Chief Risk Officer", "CFO", "Head of Credit Risk", "Head of Model Risk", "Head of Internal Audit", "MLRO"]
+  geography: ["United Arab Emirates", "Bahrain", "Saudi Arabia", "Kuwait", "Qatar", "Oman"]
+  hiring_signals: []
+channels:
+  email:
+    enabled: true
+    provider: "smtp"              # native provider, so everything waits in the Outbox. No credentials are set.
+    require_approval: true
+    max_daily_sends: 10
+    send_to_risky: false
+    min_write_score: 1            # the Writer only writes for accounts Kumar approved (others score 0)
+  linkedin:
+    enabled: false
+usage:
+  max_daily_claude_percent: 40
+  quiet_hours: {start: "19:00", end: "08:00", timezone: "Asia/Dubai"}
+writer:
+  site_facts: false               # website-widget findings don't matter to these buyers
+  require_tip: true               # no evidence, no email
+compliance:
+  postal_address: ""
+  opt_out_line: "If you'd rather not hear from me, just say so and I won't write again."
+  do_not_contact: []

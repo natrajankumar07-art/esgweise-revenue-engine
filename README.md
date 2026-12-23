@@ -22,20 +22,33 @@ External communications and publishing remain draft/review operations until expl
 ## Repository structure
 
 ```
-config/
-  workspaces/              # Independent workspace settings (no credentials)
-docs/
-  architecture/            # Short, implementation-linked decisions
-  operations/              # Runbooks and test instructions
-src/
-  revenue_engine/          # Shared application code
-  workspaces/              # Workspace-specific ICPs, offers and messaging
-integrations/
-  sellbird/                # Reused/adapted Sellbird components
-  linkedin-skills/         # Reused/adapted LinkedIn workflows
-tests/
-.github/
-  workflows/
+engine/                    # the shared engine: an add-on to Sellbird, which is installed separately
+  rev                      # the only command to use: ./rev <workspace> <command>
+  README.md                # how to use it
+  revenue_engine/  tests/  examples/
+workspaces/                # esgweise, riskweise, training: settings only
+docs/architecture/
+ROADMAP.md                 # what is done, tested, missing and blocked
+```
+
+Research, drafts, databases and keys live inside each workspace folder but are never committed.
+
+## Start
+
+Needs [Sellbird](https://github.com/ethanplusai/sellbird) 0.5.0 installed in `~/sellbird` (or set `SELLBIRD_REPO`).
+
+```bash
+cd engine
+./rev all pilot                                   # whole workflow on invented companies, nothing sent
+./rev esgweise init                               # once per workspace; sending starts paused
+./rev esgweise load /full/path/to/accounts.yaml   # format: examples/accounts.example.yaml
+./rev esgweise intel                              # who to work on first, why, and what isn't known
+```
+
+Tests, from the repository root, in a Python that has Sellbird and pytest:
+
+```bash
+PYTHONPATH=engine:$HOME/sellbird python -m pytest engine/tests -q
 ```
 
 ## Reference components

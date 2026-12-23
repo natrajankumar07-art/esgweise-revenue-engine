@@ -1,0 +1,99 @@
+# Corporate Training: who to target, how accounts are ranked, and the gates.
+# No approved offers and no mailbox, so nothing can be sent. Source: reviewed Trainingweise playbook, sections 1 to 4 and 8. Dubai training permit question is open.
+slug: training          # must match this folder's name, so settings copied from another workspace are refused
+workspace: Corporate Training
+owner: Kumar Natrajan
+currency: AED
+
+segments:
+  Bank, finance company or insurer:   {fit: 1.0}
+  Listed or family group with a board: {fit: 0.8}
+  Contracting, energy or logistics:   {fit: 0.8}
+  Other mid-size employer:            {fit: 0.6}
+
+# cold_contact: open | hold | blocked. Only 'open' lets a cold email leave. Change it on local legal advice only.
+countries:
+  AE: {name: United Arab Emirates, priority: 1.0, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  BH: {name: Bahrain, priority: 0.4, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  KW: {name: Kuwait, priority: 0.4, cold_contact: hold, why: "consent rule unresolved, needs local legal advice"}
+  QA: {name: Qatar, priority: 0.4, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  OM: {name: Oman, priority: 0.4, cold_contact: blocked, why: "secondary legal sources say prior consent is required"}
+  SA: {name: Saudi Arabia, priority: 0.1, cold_contact: blocked, why: "training licence question open, and secondary sources say prior consent is required"}
+  IN: {name: India, priority: 0.2, cold_contact: hold, why: "consent rule not researched, market not validated"}
+
+roles:
+  champion: [learning and development manager, l&d manager, head of learning, training manager, talent development, hr business partner, head of governance]
+  economic_buyer: [chief human resources officer, chro, hr director, head of human resources, general manager, chief executive officer, ceo]
+  evaluator: [head of compliance, hse manager, quality manager, head of risk, chief risk officer, chief financial officer, cfo, mlro]
+  governance: [board secretary, company secretary]
+  user: [supervisor]
+  blocker: [procurement]
+
+required_roles: [champion, economic_buyer]
+
+# fit is lower where the firm shows no reference work. Every 'consideration' offer is a PROPOSAL until the founder approves it.
+services:
+  In-house training:
+    fit: 1.0
+    url: https://www.trainingweise.com/in-house/
+    problem: "A team needs the same skill at the same time and public seats do not fit."
+    outcome: "a course outline built around their team and sector"
+    educational: "the free training brief builder on the Trainingweise site"
+    consideration: "a one-page course outline for one team"
+    commercial: "In-house programme at a fixed price after a scoping call. Founder sets scope and fee."
+    founder_approved: false
+  Professional development:
+    fit: 0.8
+    url: https://www.trainingweise.com/in-house/
+    problem: "New managers were promoted faster than they were trained."
+    outcome: "a map of who needs what over the next year"
+    educational: "the free competency mapper on the Trainingweise site"
+    consideration: "a completed training needs summary for one department"
+    commercial: "In-house programme at a fixed price after a scoping call. Founder sets scope and fee."
+    founder_approved: false
+  Specialist business and regulatory training:
+    fit: 1.0
+    url: https://www.trainingweise.com/in-house/
+    problem: "Staff have to show they understand a rule that changed."
+    outcome: "a session plan tied to the duties of each role"
+    educational: "the free knowledge checks on the Trainingweise site"
+    consideration: "a one-page session plan for one regulated team"
+    note: "No accreditation is claimed"            # for you, never for an email
+    commercial: "In-house programme at a fixed price after a scoping call. Founder sets scope and fee."
+    founder_approved: false
+  Tailored organisational programmes:
+    fit: 0.8
+    url: https://www.trainingweise.com/in-house/
+    problem: "Separate courses do not add up to a change at work."
+    outcome: "a 12-month outline with what each group will be able to do"
+    educational: "the free team skills matrix on the Trainingweise site"
+    consideration: "a one-page outline of a 12-month programme"
+    commercial: "In-house programme at a fixed price after a scoping call. Founder sets scope and fee."
+    founder_approved: false
+
+weights: {segment: 20, country: 15, need: 45, scale: 20}
+observed_gap: 0.4
+plans_need_end_date: true      # a stated training plan without `due` may be over, so it is "research first", never "qualified"
+secondary_source: 0.5
+primary_sources: [dfm.ae, adx.ae, centralbank.ae, uaecma.gov.ae, qe.com.qa, qcb.gov.qa, qfma.org.qa, boursakuwait.com.kw, cbk.gov.kw, cma.gov.kw, msx.om, cbo.gov.om, fsa.gov.om, bahrainbourse.com, cbb.gov.bh, saudiexchange.sa, sama.gov.sa, cma.gov.sa, nseindia.com, bseindia.com, sebi.gov.in, rbi.org.in]   # a target's own file host goes in private.yaml
+scale: {large: 1.0, mid: 0.9, small: 0.6}   # smaller firms are core here, unlike ESGweise
+tiers: {A: {total: 75, need: 0.8}, B: {total: 50, need: 0.4}}
+incumbent_penalty: 15
+evidence_max_age_days: 400
+buyer_max_age_days: 180
+sister_contact_gap_days: 90
+
+qualification:
+  - An employer with a group to train in a country the founder will serve
+  - Committee role of the person who replied
+  - Need in their own words, and the listed programme it maps to
+  - Dated driver (new managers, rule change, audit, board date) and group size
+  - Any accreditation or permit they require, checked with the founder
+  - They said they would take a call, subject to the founder
+
+# Shown in ./rev all report until answered. Delete a line once it is. Questions that name a real
+# person or company go in private.yaml beside this file, which Git ignores.
+# who: you, founder or adviser. first: a short name, only if no account may move before it is answered.
+open_questions:
+  - {who: founder, first: the Dubai training permit, ask: "Does Trainingweise hold a KHDA permit, or does its training partner's cover its paid in-house courses? All contact waits for this."}
+  - {who: founder, ask: "Who do you know at any of these firms who could introduce us?"}

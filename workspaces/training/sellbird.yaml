@@ -1,0 +1,52 @@
+# Trainingweise workspace. Sender identity and offer wording still need the founder's approval.
+persona: !start-this-workspace-with-rev
+  name: "Kumar"
+  company: "Trainingweise"
+  role: "Consultant"
+  email: ""                       # not decided: founder decides
+  linkedin: ""
+  tone: "plain, courteous, specific"
+product:
+  name: "Trainingweise"
+  description: "Dubai corporate training provider: in-house courses, professional development and specialist business and regulatory training for employers."
+  pricing: "Never state or hint at a price. The founder sets scope and fee."
+  key_benefits:
+    - "Content shaped around the team and sector"
+    - "One group trained together"
+    - "A report afterwards"
+  objection_responses:
+    "we already have an adviser": "Understood. I won't press. If the scope changes later, a reply here reaches me."
+    "how much does it cost": "The founder sets scope and fee after a short call. I can ask about availability."
+  offer:
+    primary: "In-house training programmes, scoped by the founder"
+    entry: "the help named under 'Offer to make in this email' in the research notes, as a question they can answer yes or no"
+    goal: "get_reply"
+    booking_method: "ask_preference"   # times are confirmed only after the founder accepts
+    meeting_duration: "30 minutes"
+    meeting_owner: "the founder"
+icp:
+  industries: ["Bank", "Listed company", "Contracting", "Mid-size employer"]
+  company_size: "any size that fits the segments in revenue.yaml"
+  titles: ["L&D Manager", "Training Manager", "HR Director", "CHRO", "Head of Compliance", "Company Secretary"]
+  geography: ["United Arab Emirates", "Bahrain", "Kuwait", "Qatar", "Oman", "India"]
+  hiring_signals: []
+channels:
+  email:
+    enabled: true
+    provider: "smtp"              # native provider, so everything waits in the Outbox. No credentials are set.
+    require_approval: true
+    max_daily_sends: 10
+    send_to_risky: false
+    min_write_score: 1            # the Writer only writes for accounts Kumar approved (others score 0)
+  linkedin:
+    enabled: false
+usage:
+  max_daily_claude_percent: 40
+  quiet_hours: {start: "19:00", end: "08:00", timezone: "Asia/Dubai"}
+writer:
+  site_facts: false               # website-widget findings don't matter to these buyers
+  require_tip: true               # no evidence, no email
+compliance:
+  postal_address: ""
+  opt_out_line: "If you'd rather not hear from me, just say so and I won't write again."
+  do_not_contact: []
