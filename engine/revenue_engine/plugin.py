@@ -197,10 +197,12 @@ async def run(args) -> None:
                 print("  " + line)
             return
         p = await _pick_person(book, state, args.person)
-        if not args.status and not args.via:                    # looking is not recording
+        if not (args.status or args.via or args.outcome or args.follow_up):                    # looking is not recording
             i = book.intro_of(p.id)
             print(f"  {p.full_name()}, {p.company}: " + (f"{i['decision'].replace('_', ' ')}, via {i['detail']['via']}" if i else "no introduction recorded"))
             return
+        if not args.status and (args.outcome or args.follow_up):
+            raise Refused(f"say where the introduction stands, one of {', '.join(INTRO)}; nothing was recorded")
         got = await book.intro(state, p.id, args.status or "to_ask", args.via, args.outcome, args.follow_up,
                                owner if sys.stdin.isatty() else "assistant")
         print(f"  Recorded: {p.full_name()}, {p.company}, via {got['via']}: {got['status'].replace('_', ' ')}. Nothing was sent.")

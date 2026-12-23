@@ -966,3 +966,73 @@ def test_a_value_on_a_lost_deal_is_never_revenue(env):
         go(book.deal(state, sam.id, "won", None, "", BY, "Signed"))
     with pytest.raises(Refused, match="above 0"):
         go(book.deal(state, sam.id, "lost", -5, "", BY))
+
+
+# ── eighth review, 23 December 2026 ──
+
+def test_naming_the_introducer_never_undoes_an_introduction(env, monkeypatch):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.intro(state, sam.id, "agreed", "Ana", "", TODAY, BY))
+    def run(*words):
+        import argparse
+        parser = argparse.ArgumentParser(); do = plugin.configure(parser); do(parser.parse_args(["intro", "Sam", *words]))
+    monkeypatch.setattr("sellbird.state.StateManager.__init__", lambda self, *a, _r=type(state).__init__: _r(self, str(home / "data" / "sellbird.db")))
+    for words in (["--via", "Ana"], ["to_ask", "--via", "Ana"], ["--follow-up", SOON], ["--outcome", "x"]):
+        with pytest.raises(SystemExit):
+            run(*words)
+    assert book.intro_of(sam.id)["decision"] == "agreed" and "Ana" in book.cold_verdict(sam.company_id, sam.id)
+    run()                                                               # looking still works
+    run("--via", "Omar"); assert book.intro_of(sam.id)["decision"] == "agreed"
+
+
+def test_an_email_that_may_have_gone_out_is_not_written_again(env):
+    from sellbird.state import MAYBE_SENT_PREFIX
+    home, book, state, items = ready(env)
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE outbox SET status = 'failed', error = ? WHERE id = ?", (MAYBE_SENT_PREFIX + "timeout", next(i["id"] for i in items if i["step"] == 1)))
+    a = account(); a["evidence"][1]["claim"] = "The 2025 report says a climate risk plan is finished."
+    go(book.load(state, [a])); go(write_campaign(home, state))
+    assert drafts(state) == [] and people(book, state)["Sam"].status == "queued"
+
+
+def test_a_contact_saved_twice_is_refused_before_anything_changes(env):
+    _, book, state = env
+    a = account(); a["buyers"][0].pop("email"); go(book.load(state, [a]))
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("INSERT INTO prospects (id, first_name, last_name, email, status, source) VALUES ('imp', 'Sam', 'Rivers', ?, 'new', 'import')", (f"sam@{D}",))
+    with pytest.raises(Refused, match="has them twice"):
+        go(book.load(state, [account(country="QA")]))
+    assert book.rows("SELECT country FROM accounts")[0]["country"] == "AE"
+
+
+def test_a_meeting_ends_the_wait(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; reply(state, sam.id)
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.later(state, sam.id, SOON, "travelling", BY)); go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY))
+    assert any("After Sam Rivers's meeting" in x for x in go(book.todo(state))) and any(x.split("  ")[1].startswith("meeting: booked") for x in go(book.history(state)))
+
+
+@pytest.mark.parametrize("how, call, buyers", [("later", "in hand", "Lee"), ("rejected", "qualified", "Lee"), ("won", "in hand", "Lee"), ("lost", "qualified", "Lee")])
+def test_intel_knows_what_already_happened(env, how, call, buyers):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]
+    before = build(book, state)[0]; assert before["call"] == "qualified" and len(before["campaign"]["write_to"]) == 2
+    if how == "later":
+        go(book.later(state, sam.id, SOON, "budget", BY))
+    elif how == "rejected":
+        go(book.qualify(state, sam.id, {"reason": "wrong role"}, "rejected", BY))
+    else:
+        go(state.set_stage(sam.id, how, by=BY, reason="x", manual=True))
+    r = build(book, state)[0]
+    assert r["call"] == call and r["so_far"][0].startswith("Sam Rivers: ") and [x.split()[0] for x in r["campaign"]["write_to"]] == [buyers]
+
+
+def test_a_rejected_contact_does_not_close_the_account(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.qualify(state, sam.id, {"reason": "wrong role"}, "rejected", BY))
+    assert "nothing new" not in go(book.summary(state))["accounts"][0]["waiting"]
+    go(book.qualify(state, people(book, state)["Lee"].id, {"reason": "left"}, "rejected", BY))
+    assert go(book.summary(state))["accounts"][0]["waiting"] == "a confirmed contact"

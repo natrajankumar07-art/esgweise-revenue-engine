@@ -9,7 +9,7 @@ from datetime import date
 
 from revenue_engine.core import _age, founder_approved, passed
 
-CALLS = ("qualified", "research first", "weak fit", "no evidenced need", "rejected", "do not contact")
+CALLS = ("qualified", "in hand", "research first", "weak fit", "no evidenced need", "rejected", "do not contact")
 NONE = "no evidence available"
 
 
@@ -53,8 +53,10 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
     closed = book.opted_out(domain)
     buyers = [{"name": p.full_name(), "title": p.title, "role": listed[p.id]["role"], "current": book.current(listed[p.id]),
                "source_url": listed[p.id]["source_url"], "as_of": listed[p.id].get("as_of") or ""} for p in people]
+    stands = {p.id: await book.standing(state, p.id) for p in people}
+    open_ = [b for b, p in zip(buyers, people) if stands[p.id][0] != "over"]
     want = s.get("required_roles", ["champion", "economic_buyer", "evaluator"])
-    have, sure = ({b["role"] for b in buyers if b["current"] or any_} & set(want) for any_ in (True, False))
+    have, sure = ({b["role"] for b in open_ if b["current"] or any_} & set(want) for any_ in (True, False))
     gone = [x.replace("_", " ") for x in want if x not in have]
 
     needs, offer = book._needs(cid), book.offer(cid)
@@ -77,7 +79,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
                  {"status": "not met", "note": "introductions tried: " + ", ".join(f"{via}, {d.replace('_', ' ')}" for d, via, _ in steps)} if route is None else
                  {"status": "met" if route[0] == "introduced" else "partly", "note": f"{route[2]} via {route[1]}: {route[0].replace('_', ' ')}"},
     }
-    call = ("do not contact" if closed else "rejected" if r["target"] == "rejected" else "no evidenced need" if top is None else "weak fit" if r["tier"] == "C"
+    call = ("do not contact" if closed else "rejected" if r["target"] == "rejected" else "in hand" if any(x == "in hand" for x, _ in stands.values()) else "no evidenced need" if top is None else "weak fit" if r["tier"] == "C"
             else "qualified" if checks["need"]["status"] == "met" and sure and not any(e["kind"] == "incumbent" and e["proof"] != "out of date" for e in ev) else "research first")
     rec = {
         "workspace": s["slug"], "made_on": date.today().isoformat(),
@@ -85,6 +87,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
         "call": call, "your_decision": r["target"], "fit": r["total"], "tier": r["tier"], "checks": checks,
         "buying_intent": [e for e in ev if e["kind"] == "intent" and not e["passed"] and e["proof"] != "out of date"] or NONE,
         "triggers": [e for e in ev if e["kind"] == "trigger"] or NONE,
+        "so_far": [f"{p.full_name()}: {stands[p.id][1]}" for p in people if stands[p.id][0]],
         "buyers": buyers or NONE, "roles_not_found": gone,
         # Questions that stop every account in this workspace, whatever its call.
         "answer_first": [f"{q['who']}: {q['ask']}" for q in s.get("open_questions") or [] if q.get("first")],
@@ -102,7 +105,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
             "may_state": [{"claim": e["claim"], "source_url": e["source_url"]} for e in ev
                           if e["proof"] == "verified" and e["kind"] in ("stated_need", "trigger", "intent") and not e["passed"] and e not in may_be_over],
             "ask_do_not_state": [e["claim"] for e in ev if e["proof"] == "inferred" or (e in may_be_over and e["proof"] == "verified")],
-            "write_to": [f"{b['name']}, {b['title']} ({b['role'].replace('_', ' ')})" for b in buyers if b["current"]] or NONE,
+            "write_to": [f"{b['name']}, {b['title']} ({b['role'].replace('_', ' ')})" for b, p in zip(buyers, people) if b["current"] and not stands[p.id][0]] or NONE,
             "cold_email": r["cold_contact"], "why_blocked": book.cold_verdict(cid, next((p.id for p in people if book.current(listed[p.id])), "")) or "each person is checked again before sending",
         },
     }
@@ -120,6 +123,8 @@ def render(recs: list[dict]) -> str:
     for r in recs:
         L += ["", f"  {r['priority']}. {r['account']['name']}: {r['call'].upper()}   fit {r['fit']}/100   [{r['workspace']}]"]
         L += [f"       {k:<7}{c['status']:<9}{c['note']}" for k, c in r["checks"].items()]
+        if r["so_far"]:
+            L.append(f"       So far: {'; '.join(r['so_far'])}")
         if r["already_there"]:
             L.append(f"       In place already: {'; '.join(r['already_there'])}")
         if r["not_known"]:

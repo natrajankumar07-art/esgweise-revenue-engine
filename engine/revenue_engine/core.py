@@ -347,6 +347,9 @@ class Book:
                     if taken.setdefault(value, (me, a["domain"])) != (me, a["domain"]):
                         raise Refused(f"{who}: {value} is listed for two people")
                     for p in saved:
+                        if p[i] == value and not p[7] and any(q[7] and q[0] in known for q in saved):
+                            raise Refused(f"{who}: Sellbird has them twice, once in this account and once without a company, with {value}. "
+                                          "Leave the address and profile out; nothing was loaded")
                         if p[i] == value and p[0] not in known:
                             if _fold(*p[1:3]) == me:
                                 raise Refused(f"{who}: {value} is already saved for the same name at {p[6]}. If they changed employer, "
@@ -439,12 +442,14 @@ class Book:
     async def start_over(self, state, people: list[str], why: str) -> None:
         """What was written no longer holds. Cancel what hasn't gone out, and let
         the Writer write again to anyone who never got an email."""
+        from sellbird.state import MAYBE_SENT_PREFIX
         ids = ",".join("?" * len(people))
         async with state._connect() as db:
             await db.execute(f"UPDATE outbox SET status = 'cancelled', error = ? WHERE kind = 'sequence' "
                              f"AND status IN ('pending_review', 'approved') AND prospect_id IN ({ids})", (why, *people))
             await db.execute(f"UPDATE prospects SET status = 'new' WHERE status = 'queued' AND id IN ({ids}) AND NOT EXISTS "
-                             "(SELECT 1 FROM outbox o WHERE o.prospect_id = prospects.id AND o.status IN ('sent', 'sending'))", people)
+                             "(SELECT 1 FROM outbox o WHERE o.prospect_id = prospects.id AND (o.status IN ('sent', 'sending') "
+                             "OR substr(COALESCE(o.error, ''), 1, ?) = ?))", (*people, len(MAYBE_SENT_PREFIX), MAYBE_SENT_PREFIX))      # it may have reached them
             async with db.execute("SELECT id, prospect_ids_json FROM campaigns WHERE status = 'draft'") as cur:     # or its follow-ups come back
                 drafts = [(i, json.loads(who or "[]")) for i, who in await cur.fetchall()]
             for i, who in drafts:
@@ -778,12 +783,29 @@ class Book:
                         (prospect_id, gate))
         return {**got[0], "detail": json.loads(got[0]["detail"])} if got else None
 
-    def intro_of(self, prospect_id: str) -> dict | None:
-        """The introduction that has come furthest. Each introducer has their
-        own latest step, so asking a second one doesn't hide the first."""
+    def _introducers(self, prospect_id: str) -> dict:
         latest = {}
         for r in self.rows("SELECT * FROM decisions WHERE prospect_id = ? AND gate = 'intro' ORDER BY id", (prospect_id,)):
             r["detail"] = json.loads(r["detail"]); latest[r["detail"]["via"]] = r
+        return latest
+
+    async def standing(self, state, prospect_id: str) -> tuple[str, str]:
+        """What has already happened with this person: 'in hand', 'over', or ''
+        when nobody has spoken to them yet, and in words."""
+        rec = await state.person_record(prospect_id)
+        lead, stage = self.decision(prospect_id, "lead"), rec["person"]["stage"] or "new"
+        if stage == "lost" or (lead and lead["decision"] == "rejected"):
+            return "over", "lost" if stage == "lost" else "you rejected this lead"
+        if stage != "won" and (wait := self.waits_until(prospect_id, rec)):
+            return "in hand", f"asked to talk again on {wait['on']}"
+        if lead or stage != "new":
+            return "in hand", "a lead you qualified" if stage == "new" else stage.replace("_", " ")
+        return "", ""
+
+    def intro_of(self, prospect_id: str) -> dict | None:
+        """The introduction that has come furthest. Each introducer has their
+        own latest step, so asking a second one doesn't hide the first."""
+        latest = self._introducers(prospect_id)
         far = {"introduced": 3, "agreed": 2, "asked": 1, "to_ask": 0}
         return max(latest.values(), key=lambda r: (far.get(r["decision"], -1), r["id"]), default=None)
 
@@ -834,6 +856,9 @@ class Book:
             raise Refused("say who could introduce us: --via \"Name\"")
         if self.asked_to_stop(rec["person"]):
             raise Refused("this person opted out")
+        now_at = self._introducers(prospect_id).get(via)
+        if status == "to_ask" and now_at and now_at["decision"] in ("asked", "agreed"):
+            raise Refused(f"{via} is already at '{now_at['decision']}'. Give the new status, or 'declined' or 'no_answer' if it came to nothing")
         if was["decision"] == "introduced" and status != "introduced":
             raise Refused(f"{old['via']} already introduced them")
         if status != "to_ask" and acc["target"] != "approved":
@@ -880,7 +905,7 @@ class Book:
         d = self.decision(prospect_id, "later")
         if d and self._heard(rec) > d["detail"].get("heard", 0):
             return None
-        newer = [x for g in ("intro", "lead", "founder", "commercial") if (x := self.decision(prospect_id, g)) and d and x["id"] > d["id"]]
+        newer = [x for g in ("intro", "lead", "founder", "meeting", "commercial") if (x := self.decision(prospect_id, g)) and d and x["id"] > d["id"]]
         return None if d is None or newer else d["detail"]
 
     # ── companies found but not researched yet ──
@@ -962,6 +987,7 @@ class Book:
         got = await state.record_booking(prospect_id, starts_at=starts_at, note="Founder accepted: " + f["detail"]["said"], by=by)
         if got is None:
             raise Refused("they opted out, so no meeting was recorded")
+        self.log(prospect_id, "meeting", "booked", {"at": starts_at}, by)
         return got
 
     async def deal(self, state, prospect_id: str, stage: str, value: int | None, next_step: str, by: str, founder_said: str = "") -> dict:
@@ -1052,16 +1078,18 @@ class Book:
             return "your yes or no as a target" if r["target"] == "proposed" else "nothing: you rejected it"
         people = [p for p in await state.get_contacts_for_company(r["company_id"])
                   if p.status != "opted_out" and not self.opted_out(self.domain(r), p.email, p.first_name, p.last_name)]
+        stands = {p.id: await self.standing(state, p.id) for p in people}
+        people = [p for p in people if stands[p.id][0] != "over"]          # the others there may still be worth a call
         for p in people:
             if wait := self.waits_until(p.id, await state.person_record(p.id)):
                 return f"{wait['on']}, when {p.full_name()} asked to talk again"
-            stage = (await state.person_record(p.id))["person"]["stage"]
-            if self.decision(p.id, "lead") or stage not in ("new", "", None):
-                return f"nothing new: {p.full_name()} is at '{(stage or 'new').replace('_', ' ')}'"
+            if stands[p.id][0]:
+                return f"nothing new: {p.full_name()} is at '{stands[p.id][1]}'"
         for q in self.settings.get("open_questions", []):
             if q.get("first"):
                 return {"you": "your answer", "founder": "the founder's answer", "adviser": "advice"}[q["who"]] + f" on: {q['first']}"
-        if not any(self.current(b) for b in self.rows("SELECT * FROM buyers WHERE company_id=?", (r["company_id"],))):
+        left = {p.id for p in people}
+        if not any(self.current(b) and b["prospect_id"] in left for b in self.rows("SELECT * FROM buyers WHERE company_id=?", (r["company_id"],))):
             return "a confirmed contact"
         offer = self.offer(r["company_id"])
         if not founder_approved(offer):

@@ -225,7 +225,7 @@ def test_whole_workflow_from_target_to_revenue(env):
         # Each step left its own line, in order, with who decided it.
         assert [(d["gate"], d["decision"]) for d in b.rows("SELECT * FROM decisions ORDER BY id")] == [
             ("target", "approved"), ("approval", "approved"), ("email", "released"), ("lead", "qualified"), ("founder", "accepted"),
-            ("commercial", "proposal"), ("commercial", "won")]
+            ("meeting", "booked"), ("commercial", "proposal"), ("commercial", "won")]
         assert all(d["decided_by"] == BY for d in b.rows("SELECT * FROM decisions"))
         assert any("outbox: sent, sam@northwind.example.com" in line for line in await b.history(state))
     asyncio.run(go())
