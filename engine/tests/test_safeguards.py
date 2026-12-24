@@ -1421,6 +1421,16 @@ def test_tiers_are_read_by_their_bar_not_their_order(env):
     assert list(Book(home).settings["tiers"]) == ["B", "A"] and Book(home).rank()[0]["tier"] == "A"
 
 
+def test_the_log_is_in_time_order_whatever_the_date_looks_like(env):
+    _, book, state = env
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; item, = queue(state, sam.id)
+    book.write("INSERT INTO decisions (prospect_id, gate, decision, detail, decided_by, at) VALUES (?, 'later', 'EARLIER', '{}', ?, '2026-06-01T09:00:00')", (sam.id, BY))
+    with sqlite3.connect(state.db_path) as c:
+        c.execute("UPDATE outbox SET updated_at = '2026-06-01 10:00:00' WHERE id = ?", (item,))
+    lines = go(book.history(state))
+    assert next(n for n, x in enumerate(lines) if "EARLIER" in x) < next(n for n, x in enumerate(lines) if "outbox:" in x)
+
+
 @pytest.mark.parametrize("field, value", [("evidence", ["just text"]), ("evidence", {"kind": "profile"}), ("buyers", ["Sam Rivers"]),
                                           ("evidence", [ev("profile", "x", D) | {"claim": 5}])])
 def test_a_research_entry_of_the_wrong_shape_is_refused_by_name(env, field, value):

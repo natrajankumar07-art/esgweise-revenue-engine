@@ -1234,7 +1234,7 @@ class Book:
             return json.dumps({k: v for k, v in json.loads(detail).items() if k != "signature"}, ensure_ascii=False)
         L = [(d["at"], f"{d['gate']}: {d['decision']}, {names.get(d['prospect_id'], d['prospect_id'])}, by {d['decided_by']}  {shown(d['detail'])}")
              for d in self.rows("SELECT * FROM decisions")]
-        L += [((o["updated_at"] or "")[:19], f"outbox: {o['status']}, {o['to_email']}, \"{o['subject']}\"")
+        L += [((o["updated_at"] or "")[:19].replace(" ", "T"), f"outbox: {o['status']}, {o['to_email']}, \"{o['subject']}\"")
               for o in await state.get_outbox(limit=100000)]
         return [f"{at}  {text}" for at, text in sorted(L)] or ["Nothing has been decided yet."]
 
