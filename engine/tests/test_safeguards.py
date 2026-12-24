@@ -910,7 +910,8 @@ def test_only_harmless_commands_run_without_a_person(env):
     def run(*words):
         return subprocess.run([str(ROOT / "engine" / "rev"), "esgweise", *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(home.parent)})
     for words in (["suppressions", "remove", str(one)], ["suppressions", "--", "remove", str(one)], ["signals", "--confirm", "all"], ["discover"], ["discover", "--provider", "serper"],
-                  ["dashboard"], ["dashboard", "--url"], ["gmail", "auth"], ["something-new"]):
+                  ["dashboard"], ["dashboard", "--url"], ["gmail", "auth"], ["something-new"],
+                  ["reports"], ["postmaster", "x"], ["introduce", "x"], ["intelligence"], ["candidates-export"]):      # only start like one of ours
         r = run(*words); assert r.returncode == 1 and "your decision" in r.stdout, (words, r.stdout, r.stderr)
     assert go(state.list_suppressions(limit=5))
     for words in (["suppressions"], ["sending"], ["status"], ["signals"], ["sending", "pause"]):
@@ -1330,3 +1331,100 @@ def test_contact_lists_are_written_out_only_by_a_person(env, tmp_path, words):
     out = tmp_path / "list.csv"
     r = subprocess.run([str(ROOT / "engine" / "rev"), "esgweise", *words, "--out", str(out)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "REV_WORKSPACES": str(home.parent)})
     assert r.returncode == 1 and "your decision" in r.stdout and not out.exists()
+
+
+# ── thirteenth review, on the merged version ──
+
+def to_proposal(book, state, value=1000):
+    """Sam replied, was qualified, accepted and met, and has a proposal."""
+    go(book.load(state, [account()])); sam = people(book, state)["Sam"]; say(state, sam.id, "Tell me more.")
+    ok = {q: "x" for q in book.settings["qualification"]}
+    go(book.qualify(state, sam.id, ok, "qualified", BY)); book.founder(sam.id, "accepted", "Tuesday", BY)
+    go(book.meeting(state, sam.id, f"{SOON}T10:00+04:00", BY)); go(book.deal(state, sam.id, "proposal", value, "", BY, "scope"))
+    return sam, ok
+
+
+def reopen(book, state, sam, ok):
+    """The deal is lost, they write again, and the lead is qualified and accepted a second time."""
+    go(book.deal(state, sam.id, "lost", None, "", BY)); say(state, sam.id, "Tell me more.", "We have budget now.")
+    go(book.qualify(state, sam.id, ok, "qualified", BY)); book.founder(sam.id, "accepted", "Thursday", BY)
+
+
+def test_a_reopened_deal_needs_its_own_value(env):
+    _, book, state = env
+    sam, ok = to_proposal(book, state); reopen(book, state, sam, ok)
+    assert book.agreed_value(sam.id) == 0
+    go(book.meeting(state, sam.id, f"{SOON}T11:00+04:00", BY))
+    with pytest.raises(Refused, match="needs its value"):
+        go(book.deal(state, sam.id, "won", None, "", BY, "Signed"))
+    go(book.deal(state, sam.id, "won", 2000, "", BY, "Signed"))
+    assert go(book.summary(state))["results"]["won_value"] == 2000
+
+
+def test_a_reopened_lead_needs_a_new_meeting(env):
+    _, book, state = env
+    sam, ok = to_proposal(book, state); reopen(book, state, sam, ok)
+    assert any("Agree a time with Sam" in x for x in go(book.todo(state)))
+    with pytest.raises(Refused, match="no meeting"):
+        go(book.deal(state, sam.id, "proposal", 500, "", BY, "new scope"))
+    go(book.meeting(state, sam.id, f"{SOON}T11:00+04:00", BY)); go(book.deal(state, sam.id, "proposal", 500, "", BY, "new scope"))
+    assert go(book.summary(state))["results"]["open_value"] == 500
+
+
+def test_a_lead_the_founder_declines_is_shown_until_it_is_closed(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); who = people(book, state); sam = who["Sam"]
+    say(state, sam.id, "Tell me more.")
+    go(book.qualify(state, sam.id, {q: "x" for q in book.settings["qualification"]}, "qualified", BY)); book.founder(sam.id, "declined", "not our work", BY)
+    line = next(x for x in go(book.todo(state)) if "founder declined Sam Rivers" in x)
+    assert 'qualify "Sam Rivers" rejected' in line and "a colleague" in book.cold_verdict(who["Lee"].company_id, who["Lee"].id)
+    go(book.qualify(state, sam.id, {"reason": "the founder declined"}, "rejected", BY))
+    assert "Sam Rivers" not in str(go(book.todo(state))) and book.cold_verdict(who["Lee"].company_id, who["Lee"].id) == ""
+
+
+def test_the_next_step_of_an_introduction_never_goes_back(env):
+    home, book, state = env
+    go(book.load(state, [account()])); book = clear(home); approved(book, state); sam = people(book, state)["Sam"]
+    go(book.intro(state, sam.id, "asked", "Dana", "", TODAY, BY))
+    assert 'agreed --via "Dana" --follow-up' in next(x for x in go(book.todo(state)) if "via Dana is at 'asked'" in x)
+    go(book.intro(state, sam.id, "agreed", "Dana", "", TODAY, BY))
+    assert 'introduced --via "Dana" --outcome' in next(x for x in go(book.todo(state)) if "via Dana is at 'agreed'" in x)
+    for back in ("asked", "to_ask"):
+        with pytest.raises(Refused, match="already at 'agreed'"):
+            go(book.intro(state, sam.id, back, "Dana", "", TODAY, BY))
+    go(book.intro(state, sam.id, "agreed", "Dana", "", SOON, BY))          # a new date for the same step is fine
+    assert book.intro_of(sam.id)["decision"] == "agreed" and book.intro_of(sam.id)["detail"]["follow_up"] == SOON
+
+
+def test_a_buying_signal_that_has_gone_stale_is_said_to_be_missing(env):
+    _, book, state = env
+    a = account(); a["evidence"].append(ev("intent", "TENDER", D) | {"as_of": str(date.today() - timedelta(days=120))})
+    go(book.load(state, [a])); r = build(book, state)[0]
+    assert r["buying_intent"] == "no evidence available" and "buying intent: no evidence available" in r["not_known"]
+
+
+@pytest.mark.parametrize("bad", [
+    lambda s: s["countries"].update(AE="open"), lambda s: s.update(open_questions=["a question"]), lambda s: s.update(open_questions="a question"),
+    lambda s: s.update(weights={"segment": 20, "country": 15, "need": 65}), lambda s: s.update(weights={"segment": "20", "country": 15, "need": 45, "scale": 20}),
+    lambda s: s.update(tiers={"A": 75}), lambda s: s.update(segments=["Listed company"])])
+def test_settings_of_the_wrong_shape_are_refused_in_words(env, bad):
+    home, *_ = env
+    with pytest.raises(Refused):
+        change(home, bad)
+
+
+def test_tiers_are_read_by_their_bar_not_their_order(env):
+    home, book, state = env
+    go(book.load(state, [account()])); assert book.rank()[0]["tier"] == "A"
+    s = yaml.safe_load((home / "revenue.yaml").read_text()); s["tiers"] = dict(reversed(list(s["tiers"].items())))
+    (home / "revenue.yaml").write_text(yaml.safe_dump(s, sort_keys=False))
+    assert list(Book(home).settings["tiers"]) == ["B", "A"] and Book(home).rank()[0]["tier"] == "A"
+
+
+@pytest.mark.parametrize("field, value", [("evidence", ["just text"]), ("evidence", {"kind": "profile"}), ("buyers", ["Sam Rivers"]),
+                                          ("evidence", [ev("profile", "x", D) | {"claim": 5}])])
+def test_a_research_entry_of_the_wrong_shape_is_refused_by_name(env, field, value):
+    _, book, state = env
+    with pytest.raises(Refused, match="Northwind"):
+        go(book.load(state, [{**account(), field: value}]))
+    assert book.rank() == []

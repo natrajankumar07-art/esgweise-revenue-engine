@@ -238,8 +238,11 @@ async def run(args) -> None:
     elif args.do == "post":
         from sellbird import social
         if args.file:
-            got = await social.draft(state, playbook_key=args.playbook, platform=args.platform,
-                                     body=Path(args.file).expanduser().read_text(), by="agent")
+            try:
+                body = Path(args.file).expanduser().read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                raise Refused(f"can't read {args.file}") from None
+            got = await social.draft(state, playbook_key=args.playbook, platform=args.platform, body=body, by="agent")
             if not got["success"]:
                 raise Refused(got["message"])
             print(f"  Saved as {got['id']}. It waits for {owner}. Nothing was posted.")

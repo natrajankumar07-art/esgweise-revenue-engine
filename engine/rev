@@ -30,7 +30,8 @@ case "$WORDS" in
   "outbox "*--app*)
     echo "Approve emails with:  ./rev $WS approve   (it asks for your passphrase)"; exit 1 ;;
   # The add-on's own commands ask for you where it matters.
-  todo|approve|approve\ *|reject\ *|approver|candidates*|post*|later\ *|intro*|init|load\ *|rank|intel*|target\ *|draft\ *|qualify\ *|founder\ *|meeting\ *|deal\ *|report*|summary|brief\ *|log) ;;
+  # Each is the whole word: a Sellbird command that only starts like one of ours is not ours.
+  todo|approve|approve\ *|reject\ *|approver|candidates|candidates\ *|post|post\ *|later\ *|intro|intro\ *|init|load\ *|rank|intel|intel\ *|target\ *|draft\ *|qualify\ *|founder\ *|meeting\ *|deal\ *|report|report\ *|summary|brief\ *|log) ;;
   # Sellbird commands that decide, spend and reveal nothing. Contact lists are
   # only written out by a person. An import that checks addresses uses paid credits.
   "import "*" --no-check"|"import "*" --no-check "*|"import "*" --dry-run"|"import "*" --dry-run "*|\

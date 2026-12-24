@@ -96,7 +96,7 @@ async def _one(book, state, r: dict) -> tuple[tuple, dict]:
         "not_known": ([f"do not contact: {closed} was told not to write to this company"] if closed else [])
                      + (["when the plan ends"] if undated else [])
                      + [f"{k}: {c['note']}" for k, c in checks.items() if c["status"] == "unknown"]
-                     + ([] if any(e["kind"] == "intent" for e in ev) else [f"buying intent: {NONE}"])
+                     + ([] if any(e["kind"] == "intent" and not e["passed"] and e["proof"] != "out of date" for e in ev) else [f"buying intent: {NONE}"])
                      + [e["claim"] for e in ev if e["proof"] == "unverified"],
         "campaign": {"service": NONE} if top is None else {
             "service": offer["service"], "problem": offer["problem"], "outcome": offer["outcome"],
