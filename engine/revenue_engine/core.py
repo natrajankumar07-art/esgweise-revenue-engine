@@ -103,22 +103,36 @@ def load_settings(home) -> dict:
             more = yaml.safe_load(private.read_text()) or {}
         except yaml.YAMLError as e:
             raise Refused(f"private.yaml can't be read{_where(e)}. Text that contains ': ' needs quotes around it") from None
+        if not isinstance(more, dict):
+            raise Refused("private.yaml may hold only open_questions and primary_sources, each as a list")
         if extra := set(more) - {"open_questions", "primary_sources"}:
-            raise Refused(f"private.yaml may hold only open_questions and primary_sources, not {', '.join(sorted(extra))}")
+            raise Refused(f"private.yaml may hold only open_questions and primary_sources, not {', '.join(sorted(map(str, extra)))}")
         for key in more:
+            if not isinstance(more[key] or [], list) or not isinstance(s.get(key) or [], list):
+                raise Refused(f"{key} must be a list, in revenue.yaml and in private.yaml")
             s[key] = (s.get(key) or []) + (more[key] or [])
     for key in ("workspace", "owner", "currency", "segments", "countries", "roles", "weights", "qualification", "services", "scale", "tiers"):
         if key not in s:
             raise Refused(f"revenue.yaml has no '{key}'")
+    for key in ("segments", "countries", "roles", "weights", "services", "scale", "tiers"):
+        if not isinstance(s[key], dict):
+            raise Refused(f"revenue.yaml: '{key}' must be a set of named entries, as in the other workspaces")
     for code, c in s["countries"].items():
-        if c.get("cold_contact") not in CONTACT:
+        if not isinstance(c, dict) or c.get("cold_contact") not in CONTACT:
             raise Refused(f"country {code}: cold_contact must be one of {CONTACT}")
+    for name, bar in s["tiers"].items():
+        if not isinstance(bar, dict) or not all(isinstance(bar.get(k), (int, float)) for k in ("total", "need")):
+            raise Refused(f"tier {name} in revenue.yaml needs total and need, as numbers")
     for key in ("open_questions", "primary_sources"):       # an emptied list reads as None
         s[key] = s.get(key) or []
+        if not isinstance(s[key], list):
+            raise Refused(f"{key} in revenue.yaml must be a list")
     for q in s["open_questions"]:
-        if q.get("who") not in ("you", "founder", "adviser") or not q.get("ask"):
+        if not isinstance(q, dict) or q.get("who") not in ("you", "founder", "adviser") or not q.get("ask"):
             raise Refused("each of open_questions needs who (you, founder or adviser) and ask")
-    if sum(s["weights"].values()) != 100:
+    if missing := {"segment", "country", "need", "scale"} - set(s["weights"]):
+        raise Refused(f"weights in revenue.yaml has no '{sorted(missing)[0]}'")
+    if not all(isinstance(v, (int, float)) for v in s["weights"].values()) or sum(s["weights"].values()) != 100:
         raise Refused("weights in revenue.yaml must add up to 100")
     return s
 
@@ -294,12 +308,15 @@ class Book:
             raise Refused(f"{name}: '{a['domain']}' is not a website domain, such as example.com")
         if not a.get("evidence"):
             raise Refused(f"{name}: no evidence, so it can't be a target account")
+        for part in ("evidence", "buyers"):
+            if not isinstance(a.get(part) or [], list) or not all(isinstance(x, dict) for x in a.get(part) or []):
+                raise Refused(f"{name}: {part} must be a list of entries, as in engine/examples")
         said = {}
         for e in a["evidence"]:
-            if said.setdefault((e.get("kind"), e.get("claim"), e.get("url")), e.get("service")) != e.get("service"):
+            if e.get("kind") not in EVIDENCE_KINDS or not isinstance(e.get("claim"), str) or not e["claim"].strip():
+                raise Refused(f"{name}: evidence needs a claim in words and a kind from {EVIDENCE_KINDS}")
+            if said.setdefault((e.get("kind"), e.get("claim"), str(e.get("url"))), e.get("service")) != e.get("service"):
                 raise Refused(f"{name}: '{str(e.get('claim'))[:50]}' is listed for two services. Word each one for its own service")
-            if e.get("kind") not in EVIDENCE_KINDS or not str(e.get("claim") or "").strip():
-                raise Refused(f"{name}: evidence needs a claim and a kind from {EVIDENCE_KINDS}")
             what = f"{name}: '{e['claim'][:50]}'"
             _source(e.get("url"), e.get("seen_on"), what)
             _source(e.get("url"), e.get("as_of"), what + " (as_of: the date the source speaks for)")
@@ -642,8 +659,8 @@ class Book:
         total = max(0, sum(parts.values()) - penalty)
         # No evidenced need, no tier, and a weak need caps it: size and a
         # stock listing alone don't make a prospect.
-        tier = "?" if not needs else next(
-            (t for t, bar in s["tiers"].items() if total >= bar["total"] and needs[0][0] >= bar["need"]), "C")
+        tier = "?" if not needs else next(       # the highest bar first, in whatever order the file lists them
+            (t for t, bar in sorted(s["tiers"].items(), key=lambda x: -x[1]["total"]) if total >= bar["total"] and needs[0][0] >= bar["need"]), "C")
         why = [f"Segment {parts['segment']}/{w['segment']}: {acc['segment']}", f"Country {parts['country']}/{w['country']}: {land['name']}",
                f"Need {parts['need']}/{w['need']}: " + (f"{needs[0][1]['kind'].replace('_', ' ')}, {needs[0][1]['service']}. {needs[0][1]['claim']}" if needs else "nothing verified yet"),
                f"Size {parts['scale']}/{w['scale']}: " + (scales[0]["claim"] if scales else "not known, so no points")]
@@ -890,8 +907,8 @@ class Book:
             raise Refused("say who could introduce us: --via \"Name\"")
         if self.asked_to_stop(rec["person"]):
             raise Refused("this person opted out")
-        now_at = self._introducers(prospect_id).get(via)
-        if status == "to_ask" and now_at and now_at["decision"] in ("asked", "agreed"):
+        now_at, far = self._introducers(prospect_id).get(via), {"to_ask": 0, "asked": 1, "agreed": 2}
+        if now_at and now_at["decision"] in ("asked", "agreed") and far.get(status, 9) < far[now_at["decision"]]:     # never a step back
             raise Refused(f"{via} is already at '{now_at['decision']}'. Give the new status, or 'declined' or 'no_answer' if it came to nothing")
         if was["decision"] == "introduced" and status != "introduced":
             raise Refused(f"{old['via']} already introduced them")
@@ -986,7 +1003,7 @@ class Book:
             # Only what was recorded with the founder's words; Sellbird's own stage and value can be set by a button.
             deal, value, result = self.decision(pid, "commercial"), self.agreed_value(pid), "no qualified opportunity yet"
             if lead and lead["decision"] == "qualified":
-                now_at = deal["decision"] if deal and deal["id"] > lead["id"] else "meeting booked" if rec["meetings"] else "qualified"
+                now_at = deal["decision"] if deal and deal["id"] > lead["id"] else "meeting booked" if self._met(pid, rec) else "qualified"
                 result = now_at + (f", {value} {self.settings['currency']}" if value and now_at in ("proposal", "won") else "")
             L.append(f"{self.settings['workspace']}: {p.company}, {p.full_name()} ({p.title}), via {d['via']}: {i['decision'].replace('_', ' ')}"
                      + (f". {d['outcome']}" if d["outcome"] else "") + (f". Follow up {d['follow_up']}" if d["follow_up"] else "") + f". Result: {result}")
@@ -1011,6 +1028,12 @@ class Book:
             p = db.execute("SELECT company_id, status, email, first_name, last_name FROM prospects WHERE id = ?", (prospect_id,)).fetchone()
         if p and self.asked_to_stop({k: p[k] or "" for k in p.keys()}):
             raise Refused("this person opted out, so no meeting is arranged with them")
+
+    def _met(self, prospect_id: str, rec: dict) -> bool:
+        """A meeting that belongs to this lead. One recorded before the lead
+        was reopened is not its meeting."""
+        lead, booked = self.decision(prospect_id, "lead"), self.decision(prospect_id, "meeting")
+        return bool(rec["meetings"]) and not (booked and lead and booked["id"] < lead["id"])
 
     def accepted(self, prospect_id: str) -> dict | None:
         """The founder's yes, if it came after Kumar's latest 'qualified'."""
@@ -1053,8 +1076,8 @@ class Book:
                 raise Refused("the founder has not accepted this lead, or it is no longer qualified")
             if not founder_said.strip():
                 raise Refused("scope and price are the founder's: give --founder-said with their words")
-            if not rec["meetings"]:
-                raise Refused("no meeting is recorded, so there is no opportunity yet")
+            if not self._met(prospect_id, rec):
+                raise Refused("no meeting is recorded for this lead, so there is no opportunity yet")
             if stage == "won" and not (value or self.agreed_value(prospect_id)):
                 raise Refused("a win needs its value, as the founder states it")
         self.log(prospect_id, "commercial", stage, {"value": value, "founder_said": founder_said.strip(), "next": next_step, "heard": self._heard(rec)}, by)
@@ -1073,6 +1096,7 @@ class Book:
     async def todo(self, state) -> list[str]:
         """Everything waiting for a decision, each with the command to make it."""
         L, me = [], f"./rev {self.home.name}"
+        soon = (date.today() + timedelta(days=14)).isoformat()         # an example date that is never in the past
         for r in self.rank():
             if r["target"] == "proposed" and not r["closed"]:
                 L.append(f"Approve or reject the account {r['name']} (tier {r['tier']}):  {me} target \"{r['name']}\" approved --reason \"...\"")
@@ -1093,8 +1117,7 @@ class Book:
                 continue
             if rec["person"]["stage"] in ("won", "lost"):
                 continue
-            booked = self.decision(pid, "meeting")
-            met = rec["meetings"] and not (booked and lead and booked["id"] < lead["id"])      # a meeting before this lead was reopened is not its meeting
+            met = self._met(pid, rec)
             i, wait = self.intro_of(pid), self.waits_until(pid, rec)
             if wait:
                 if wait["on"] <= date.today().isoformat():
@@ -1104,13 +1127,18 @@ class Book:
             elif not lead and self._heard(rec):
                 L.append(f"{name} replied. Is it a lead?  {me} qualify \"{name}\" qualified")
             elif i and not lead and i["decision"] in ("to_ask", "asked", "agreed") and i["detail"]["follow_up"] <= date.today().isoformat():
-                L.append(f"Introduction to {name} via {i['detail']['via']} is at '{i['decision'].replace('_', ' ')}'. Record the next step:  {me} intro \"{name}\" asked --follow-up 2027-01-12")
+                via = i["detail"]["via"]
+                step = {"to_ask": f"asked --via \"{via}\" --follow-up {soon}", "asked": f"agreed --via \"{via}\" --follow-up {soon}",
+                        "agreed": f"introduced --via \"{via}\" --outcome \"...\""}[i["decision"]]
+                L.append(f"Introduction to {name} via {via} is at '{i['decision'].replace('_', ' ')}'. Record the next step:  {me} intro \"{name}\" {step}  (or declined, or no_answer)")
             elif lead and lead["decision"] == "qualified" and (not f or f["decision"] == "more_info" or f["id"] < lead["id"]):
                 L.append(f"Ask the founder about {name}:  {me} brief \"{name}\"  then  {me} founder \"{name}\" accepted --said \"...\"")
+            elif lead and lead["decision"] == "qualified" and f["decision"] == "declined":       # still a lead, so it holds the colleagues
+                L.append(f"The founder declined {name} ({p.company}). Close it, so their colleagues are free again:  {me} qualify \"{name}\" rejected --reason \"...\"")
             elif lead and lead["decision"] == "rejected":
                 continue
             elif self.accepted(pid) and not met:
-                L.append(f"Agree a time with {name}, then:  {me} meeting \"{name}\" --at 2027-01-12T10:00+04:00")
+                L.append(f"Agree a time with {name}, then:  {me} meeting \"{name}\" --at {soon}T10:00+04:00")
             elif met and rec["person"]["stage"] == "meeting_booked":
                 L.append(f"After {name}'s meeting, record what the founder decided:  {me} deal \"{name}\" proposal --value N --founder-said \"...\"")
         posts = await state.count_social_posts("pending_review")
@@ -1181,8 +1209,8 @@ class Book:
             c = self.settings["countries"][code]
             if c["cold_contact"] != "open":
                 asks["adviser"].append(f"Cold email to {c['name']} is {c['cold_contact']}: {c.get('why', '')}")
-        results = dict.fromkeys(("qualified", "meetings", "open_value", "won_value"), 0)
-        for row in (await self.report(state)).values():
+        results, by_source = dict.fromkeys(("qualified", "meetings", "open_value", "won_value"), 0), await self.report(state)
+        for row in by_source.values():
             for k in results:
                 results[k] += row[k]
         proposals = []
@@ -1196,7 +1224,7 @@ class Book:
             sent = (await cur.fetchone())[0]
         return {"workspace": self.settings["workspace"], "currency": self.settings["currency"], "accounts": accounts, "asks": asks,
                 "intros": [] if met == ["No introductions recorded."] else met, "results": results, "emails_sent": sent,
-                "proposals": proposals, "candidates": len(await self.candidates(state)), "by_source": await self.report(state),
+                "proposals": proposals, "candidates": len(await self.candidates(state)), "by_source": by_source,
                 "paused": bool(await state.get_setting("sending_paused"))}
 
     async def history(self, state) -> list[str]:
@@ -1206,7 +1234,7 @@ class Book:
             return json.dumps({k: v for k, v in json.loads(detail).items() if k != "signature"}, ensure_ascii=False)
         L = [(d["at"], f"{d['gate']}: {d['decision']}, {names.get(d['prospect_id'], d['prospect_id'])}, by {d['decided_by']}  {shown(d['detail'])}")
              for d in self.rows("SELECT * FROM decisions")]
-        L += [((o["updated_at"] or "")[:19], f"outbox: {o['status']}, {o['to_email']}, \"{o['subject']}\"")
+        L += [((o["updated_at"] or "")[:19].replace(" ", "T"), f"outbox: {o['status']}, {o['to_email']}, \"{o['subject']}\"")
               for o in await state.get_outbox(limit=100000)]
         return [f"{at}  {text}" for at, text in sorted(L)] or ["Nothing has been decided yet."]
 
@@ -1243,8 +1271,11 @@ class Book:
         return "\n".join(L) + "\n"
 
     def agreed_value(self, prospect_id: str) -> int:
-        """The last value recorded through `deal`, with the founder's words."""
-        got = self.rows("SELECT detail FROM decisions WHERE prospect_id = ? AND gate = 'commercial' AND decision IN ('proposal', 'won') ORDER BY id DESC", (prospect_id,))
+        """The last value recorded through `deal`, with the founder's words. A
+        value from before the deal was lost belongs to that deal: a reopened
+        one needs its own."""
+        lost = self.rows("SELECT COALESCE(MAX(id), 0) AS id FROM decisions WHERE prospect_id = ? AND gate = 'commercial' AND decision = 'lost'", (prospect_id,))[0]["id"]
+        got = self.rows("SELECT detail FROM decisions WHERE prospect_id = ? AND gate = 'commercial' AND decision IN ('proposal', 'won') AND id > ? ORDER BY id DESC", (prospect_id, lost))
         return next((v for r in got if (v := json.loads(r["detail"]).get("value")) is not None), 0)
 
     async def report(self, state) -> dict:

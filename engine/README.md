@@ -39,4 +39,4 @@ On a new Mac, install Sellbird, then run `.venv/bin/pip install cryptography` in
 
 A new workspace is a new folder in `workspaces/` with its own `revenue.yaml`, `sellbird.yaml` and `skills/` (copy them from a workspace here and change them), then `./rev NAME init`.
 
-Tests: `engine/tests/test_workflow.py`. Run them after every Sellbird upgrade. One fails if Sellbird adds a key we don't isolate.
+Tests: the three files in `engine/tests/`. Run them after every Sellbird upgrade. One fails if Sellbird adds a key we don't isolate.

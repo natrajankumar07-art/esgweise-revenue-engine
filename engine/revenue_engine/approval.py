@@ -106,7 +106,7 @@ def problem(book, item: dict, config) -> tuple[str, str]:
     try:
         Ed25519PublicKey.from_public_bytes(base64.b64decode(who["public"])).verify(
             base64.b64decode(last["detail"]["signature"]),
-            _message(book.home, item, footer(config), owner, last["detail"]["at"]))
+            _message(book.home, item, footer(config), owner, last["detail"].get("at") or ""))
     except (InvalidSignature, ValueError):
         return "hold", f"this is not the email {owner} approved, or the approval is not genuine"
     if any(d["decision"] == "released" and d["id"] > last["id"] for d in past):
